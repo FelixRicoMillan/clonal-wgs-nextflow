@@ -1,0 +1,45 @@
+# Datos de secuenciación
+*.fastq
+*.fastq.gz
+*.fq
+*.fq.gz
+*.bam
+*.bai
+*.sam
+*.cram
+*.pod5
+*.fast5
+
+# Resultados y ejecuciones
+/data/
+/db/
+/results/
+/validation/
+/projects/
+/studies/
+/comparisons/
+
+# Archivos temporales
+*.tmp
+*.log
+__pycache__/
+*.pyc
+.nextflow/
+work/
+
+# Entornos
+.venv/
+venv/
+.env
+
+# Archivos generados durante los análisis
+.raw.fasta
+selected_reference.tsv
+
+# Bases de datos y herramientas externas
+/config/spatyper_db/
+/tools/spatyper/
+*.bak*
+/data
+# Código histórico: solo almacenamiento local
+/_legacy/

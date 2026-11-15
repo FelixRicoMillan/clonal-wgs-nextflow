@@ -1,0 +1,151 @@
+# ============================================================================
+# CLONAL WGS PIPELINE
+# Registro central de bases de datos y recursos
+#
+# Todas las rutas son relativas a la raíz del proyecto.
+# No introducir rutas absolutas /home/felix/... en este fichero.
+# ============================================================================
+
+schema_version: 1
+
+kraken2:
+  database: db/kraken2/standard8
+  name: standard8
+  version: unknown
+
+bracken:
+  database: db/kraken2/standard8
+  read_length: 300
+  threshold: 10
+  distribution: db/kraken2/standard8/database300mers.kmer_distrib
+  software_version: "3.0.1"
+
+krocus:
+  database_root: db/krocus
+  databases:
+    escherichia_coli:
+      path: db/krocus/ecoli_1
+      validated: true
+      scheme: "7-locus MLST"
+      note: "DB utilizada en la validación E. coli"
+    ecoli_2:
+      path: db/krocus/ecoli_2
+      validated: false
+
+    staphylococcus_aureus:
+      path: db/krocus/staphylococcus_aureus
+      validated: true
+mlst:
+  database_root: db/mlst
+  species_map: db/mlst/scheme_species_map.tab
+  software_version: "2.35.0"
+
+ectyper:
+  database_root: db/ectyper
+  antigen_database: db/ectyper/ectyper_alleles_db.json
+  software_version: "2.0.0"
+  database_version: "1.0"
+  applicable_species:
+    - "Escherichia coli"
+
+kleborate:
+  database_root: db/kleborate
+  modules_root: db/kleborate/modules
+  software_version: "3.2.4"
+  kpsc_preset_species:
+    - "Klebsiella pneumoniae"
+
+abricate:
+  database_root: db/abricate
+  software_version: "1.4.0"
+  database_date: "2026-Apr-3"
+  databases:
+    - argannot
+    - bacmet2
+    - card
+    - ecoh
+    - ecoli_vf
+    - megares
+    - ncbi
+    - plasmidfinder
+    - resfinder
+    - upec_expec_vf
+    - vfdb
+    - victors
+
+amrfinderplus:
+  database: db/amrfinderplus/2026-08-07.1
+  software_version: "4.2.7"
+  database_version: "2026-08-07.1"
+
+references:
+  root: db/references
+
+  GCF_000005845.2:
+    species: "Escherichia coli"
+    fasta: db/references/GCF_000005845.2/GCF_000005845.2.fasta
+    raw_fasta: db/references/GCF_000005845.2/GCF_000005845.2.raw.fasta
+    fai: db/references/GCF_000005845.2/GCF_000005845.2.fasta.fai
+    gff: db/references/GCF_000005845.2/genomic.gff
+    masks_available: false
+
+  GCF_000008865.2:
+    species: "Escherichia coli"
+    fasta: db/references/GCF_000008865.2/GCF_000008865.2.fasta
+    raw_fasta: db/references/GCF_000008865.2/GCF_000008865.2.raw.fasta
+    fai: db/references/GCF_000008865.2/GCF_000008865.2.fasta.fai
+    gff: db/references/GCF_000008865.2/genomic.gff
+    masks_available: true
+    combined_mask: db/references/GCF_000008865.2/GCF_000008865.2.combined_mask.bed
+    homopolymer_mask: db/references/GCF_000008865.2/GCF_000008865.2.homopolymer_mask.bed
+    repeat_mask: db/references/GCF_000008865.2/GCF_000008865.2.repeat_mask.bed
+    prophage_mask: db/references/GCF_000008865.2/GCF_000008865.2.prophage_mask.bed
+
+  GCF_000240185.1:
+    species: "Klebsiella pneumoniae"
+    fasta: db/references/GCF_000240185.1/GCF_000240185.1.fasta
+    raw_fasta: db/references/GCF_000240185.1/GCF_000240185.1.raw.fasta
+    fai: db/references/GCF_000240185.1/GCF_000240185.1.fasta.fai
+    gff: db/references/GCF_000240185.1/genomic.gff
+    masks_available: true
+    combined_mask: db/references/GCF_000240185.1/GCF_000240185.1.combined_mask.bed
+    homopolymer_mask: db/references/GCF_000240185.1/GCF_000240185.1.homopolymer_mask.bed
+    repeat_mask: db/references/GCF_000240185.1/GCF_000240185.1.repeat_mask.bed
+    prophage_mask: db/references/GCF_000240185.1/GCF_000240185.1.prophage_mask.bed
+
+
+  GCF_000013425.1:
+    species: "Staphylococcus aureus"
+    fasta: db/references/staphylococcus_aureus/GCF_000013425.1/GCF_000013425.1.fasta
+    fai: db/references/staphylococcus_aureus/GCF_000013425.1/GCF_000013425.1.fasta.fai
+    gff: db/references/staphylococcus_aureus/GCF_000013425.1/GCF_000013425.1.gff
+    masks_available: false
+
+  GCF_000013465.1:
+    species: "Staphylococcus aureus"
+    fasta: db/references/staphylococcus_aureus/GCF_000013465.1/GCF_000013465.1.fasta
+    fai: db/references/staphylococcus_aureus/GCF_000013465.1/GCF_000013465.1.fasta.fai
+    gff: db/references/staphylococcus_aureus/GCF_000013465.1/GCF_000013465.1.gff
+    masks_available: false
+
+  GCF_000011505.1:
+    species: "Staphylococcus aureus"
+    fasta: db/references/staphylococcus_aureus/GCF_000011505.1/GCF_000011505.1.fasta
+    fai: db/references/staphylococcus_aureus/GCF_000011505.1/GCF_000011505.1.fasta.fai
+    gff: db/references/staphylococcus_aureus/GCF_000011505.1/GCF_000011505.1.gff
+    masks_available: false
+
+validation:
+  input_root: data/validation
+
+  escherichia_coli:
+    species: "Escherichia coli"
+    samples:
+      SRR7477813: data/validation/escherichia_coli/SRR7477813.fastq.gz
+      SRR7477814: data/validation/escherichia_coli/SRR7477814.fastq.gz
+
+  klebsiella_pneumoniae:
+    species: "Klebsiella pneumoniae"
+    samples:
+      ERR13600742: data/validation/klebsiella_pneumoniae/ERR13600742.fastq.gz
+      ERR13600752: data/validation/klebsiella_pneumoniae/ERR13600752.fastq.gz

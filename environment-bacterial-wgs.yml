@@ -1,0 +1,16 @@
+# Characterization environment for clonal-wgs-nextflow
+#   conda env create -f environment-bacterial-wgs.yml
+#
+# bin/characterize_isolate.py runs these tools with "mamba run -n <env>".
+# The default environment name is "bacterial-wgs"; override it with the
+# CHARACTERIZATION_ENV environment variable.
+name: bacterial-wgs
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - ectyper=2.0.0
+  - mlst=2.35.0
+  - ncbi-amrfinderplus=3.12.8
+  - kleborate=3.2.4
+  - abricate=1.4.0

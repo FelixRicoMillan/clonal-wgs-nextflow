@@ -1,0 +1,32 @@
+# Main environment for clonal-wgs-nextflow
+#   conda env create -f environment-microbioma.yml
+#
+# Also needed (not included here):
+#   - Nextflow (tested with 25.04.7): install it separately, see https://www.nextflow.io/
+#   - Characterization tools: environment-bacterial-wgs.yml
+#   - Clair3: needs its own conda environment
+#   - mamba must be available in PATH (the characterization step calls "mamba run")
+name: microbioma
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.11
+  - pyyaml=6.0
+  - openjdk=24
+  # Phase 1: read cleaning and taxonomy
+  - porechop=0.2.4
+  - porechop_abi=0.5.1
+  - filtlong=0.3.0
+  - fastp=1.3.6
+  - fastqc=0.12.1
+  - kraken2=2.1.6
+  - bracken=3.1
+  # Assembly
+  - flye=2.9.6
+  - canu=2.3
+  - medaka=2.2.0
+  # Phase 2: mapping and variant calling
+  - minimap2=2.30
+  - samtools=1.23
+  - bcftools=1.23.1
