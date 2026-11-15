@@ -43,3 +43,5 @@ selected_reference.tsv
 /data
 # Código histórico: solo almacenamiento local
 /_legacy/
+# Imagen de portada: solo almacenamiento local
+/docs/Portada_Informe genómico de clonalidad bacteriana.png
