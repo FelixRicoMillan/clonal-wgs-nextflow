@@ -45,3 +45,13 @@ selected_reference.tsv
 /_legacy/
 # Imagen de portada: solo almacenamiento local
 /docs/Portada_Informe genómico de clonalidad bacteriana.png
+# Logs de Nextflow con sufijos numericos
+.nextflow.log.*
+
+# Resultados experimentales de anexos
+/anexos/salida_mitades/
+/anexos/salida_mitades_*/
+
+# Resultados generados en anexos
+/anexos/resumen_clonalidad/
+/anexos/diferencias_vs_falsos/

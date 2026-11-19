@@ -84,6 +84,17 @@ MIN_AF="${MIN_AF:-0.80}"
 MIN_BQ="${MIN_BQ:-5}"
 HOMOPOLYMER_LEN="${HOMOPOLYMER_LEN:-7}"
 THREADS="${THREADS:-4}"
+# minimap2 y samtools sort corren simultaneamente en una tuberia.
+# Repartir hilos evita solicitar 2*THREADS a un unico proceso Nextflow.
+# Reservamos al menos uno para cada herramienta.
+if [[ "$THREADS" =~ ^[0-9]+$ ]] && (( THREADS >= 2 )); then
+    MAP_THREADS=$(( (THREADS * 3) / 4 ))
+    (( MAP_THREADS < 1 )) && MAP_THREADS=1
+    SORT_THREADS=$(( THREADS - MAP_THREADS ))
+else
+    MAP_THREADS=1
+    SORT_THREADS=1
+fi
 AUTO_MAX_REFERENCES="${AUTO_MAX_REFERENCES:-8}"
 SIGNAL_DIR="${SIGNAL_DIR:-}"
 REF_SELECTION_MODE="auto"
@@ -92,7 +103,7 @@ FIXED_REFERENCE_PATH="${FIXED_REFERENCE_PATH:-}"
 FIXED_REFERENCE_CHR="${FIXED_REFERENCE_CHR:-true}"
 FIXED_REFERENCE_DESC="${FIXED_REFERENCE_DESC:-fixed study reference}"
 CLAIR3_ENV="clair3_env"
-CLAIR3_ENV_PREFIX="${CLAIR3_ENV_PREFIX:-/home/felix/miniforge3/envs/$CLAIR3_ENV}"
+CLAIR3_ENV_PREFIX="${CLAIR3_ENV_PREFIX:-/home/frc/miniforge3/envs/$CLAIR3_ENV}"
 CLAIR3_MODELS_DIR="$CLAIR3_ENV_PREFIX/bin/models"
 ENABLE_GATK="${ENABLE_GATK:-false}"
 GATK_JAR="${GATK_JAR:-}"
@@ -291,7 +302,7 @@ process_sample() {
         local st pid
         st=$(date +%s)
         progress "RUN minimap2 + samtools sort $id"
-        { minimap2 -ax map-ont -t "$THREADS" "$ref" "$fq" | samtools sort -@ "$THREADS" -o "$od/$id.sorted.bam" -
+        { minimap2 -ax map-ont -t "$MAP_THREADS" "$ref" "$fq" | samtools sort -@ "$SORT_THREADS" -o "$od/$id.sorted.bam" -
     } >"$od/$id.mapping.log" 2>&1 & pid=$!
     heartbeat_wait "$pid" "mapping $id" "$st"
     samtools index "$od/$id.sorted.bam"
@@ -454,7 +465,7 @@ then
         BM="$QD/$SA.bam"
         if [[ ! -s "$BM" ]]
         then
-            minimap2 -ax map-ont -t "$THREADS" "$RF0" "$FQ0" 2>"$QD/mapping.log" | samtools sort -@ "$THREADS" -o "$BM" -
+            minimap2 -ax map-ont -t "$MAP_THREADS" "$RF0" "$FQ0" 2>"$QD/mapping.log" | samtools sort -@ "$SORT_THREADS" -o "$BM" -
             samtools index "$BM"
         fi
         TOTAL=$(seqkit stats -T "$FQ0" | awk 'NR==2{print $4}')
