@@ -143,19 +143,39 @@ These reports help inspect task execution, performance, and resource usage.
 
 ## Public sequencing datasets used or considered during development
 
-The project uses publicly available Oxford Nanopore WGS datasets to test its execution and to develop characterization and clonality-comparison procedures. The following NCBI SRA metadata tables have been reviewed. **A run appearing in these tables does not mean that it has already been processed or validated by this pipeline.**
+The project uses publicly available Oxford Nanopore WGS datasets to test execution and develop bacterial characterization and clonality-comparison procedures. The tables below distinguish the **local FASTQ files visible in the project folders** from the larger public BioProjects. Listing a file does not imply that it has already been processed or validated successfully.
 
-| Organism | NCBI BioProject | SRA study | Sequencing platform | Runs listed in the supplied metadata | Example run used in project work |
-|---|---|---|---|---:|---|
-| *Klebsiella pneumoniae* | [PRJNA1050168](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA1050168) | SRP476597 | Oxford Nanopore GridION | 33 | `SRR27145112` (control dataset) |
-| *Staphylococcus aureus* | [PRJNA1046639](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA1046639) | SRP475049 | Oxford Nanopore MinION | 15 | `SRR26992868` (selected test dataset) |
-| *Escherichia coli* O157:H7 | [PRJNA315192](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA315192) | — | Oxford Nanopore MinION | 5 distinct accessions identified in local FASTQ filenames | `SRR7477813`, `SRR7477814`, `SRR9987849`, `SRR9987850`, `SRR9987851` |
+**Positive controls — common convention for all three organisms:** files ending in `_CONTROL.fastq.gz` are intentional duplicates of the corresponding original FASTQ files (the same basename without `_CONTROL`). They are used as **positive controls for an expected pairwise SNP distance of 0**. They are **not independent biological isolates**, new SRA accessions, or additional published samples. This is an expected validation result, not a claim that the pipeline has already reproduced it. For *S. aureus*, the locally visible control is named `CONTROL_SRR26992883.fastq.gz` (prefix rather than suffix); it serves the same purpose and is paired with `SRR26992883.fastq.gz`.
 
-- **PRJNA1050168:** 33 runs, `SRR27145089`–`SRR27145121` (consecutive accession numbers in the supplied SRA table); metadata indicate *K. pneumoniae* and GridION sequencing.
-- **PRJNA1046639:** 15 runs, from `SRR26992864` to `SRR26992891` (not a consecutive accession range); metadata indicate *S. aureus* and MinION sequencing. The exact accessions are available in the corresponding NCBI SRA run table.
-- **PRJNA315192 (*E. coli* O157:H7):** the five ONT accessions visible in the local FASTQ folder match accessions explicitly reported by Greig et al. (2019, 2021). Files ending in `_CONTROL.fastq.gz` are deliberately duplicated from their corresponding original FASTQ files and are used as **positive controls with an expected pairwise SNP distance of 0**. They are not additional independent biological samples or published accessions.
+| Organism | NCBI BioProject | SRA study | Platform | Runs in supplied SRA metadata |
+|---|---|---|---|---:|
+| *Klebsiella pneumoniae* | [PRJNA1050168](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA1050168) | SRP476597 | Oxford Nanopore GridION | 33 |
+| *Staphylococcus aureus* | [PRJNA1046639](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA1046639) | SRP475049 | Oxford Nanopore MinION | 15 |
+| *Escherichia coli* O157:H7 | [PRJNA315192](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA315192) | — | Oxford Nanopore MinION | 5 distinct local accessions listed below |
 
-**Positive-control naming convention (all species):** any local FASTQ whose filename ends in `_CONTROL.fastq.gz` is an intentional duplicate of the corresponding FASTQ without `_CONTROL`. These duplicates are included to test the SNP-distance calculation, with an **expected distance of SNP = 0** between each original and its control. They must not be counted as independent isolates, additional SRA accessions, or evidence of separate transmission events. This is an expected test outcome, not a claim that the pipeline has already passed the test.
+### *Klebsiella pneumoniae*: local sequencing files
+
+| Local file or folder | Role | Notes |
+|---|---|---|
+| `SRR27145110.fastq.gz` | Public ONT sample | Independent accession |
+| `SRR27145111.fastq.gz` | Public ONT sample | Independent accession |
+| `SRR27145112.fastq.gz` | Public ONT sample | Original for SNP-distance control |
+| `SRR27145112_CONTROL.fastq.gz` | Local positive control | Duplicate of `SRR27145112.fastq.gz`; expected SNP distance **0** |
+| `PRJNA1050168/` | Local project folder | Contains two items not individually identified in the screenshot; not counted as additional FASTQ files here |
+
+The supplied SRA metadata for PRJNA1050168 contain 33 runs (`SRR27145089`–`SRR27145121`). The table above lists only the files visible in the local folder, not all 33 public runs. The cited *Klebsiella* studies provide methodological context; a direct publication-to-run correspondence for each local accession is not asserted here.
+
+### *Staphylococcus aureus*: local sequencing files
+
+| Local file or folder | Role | Notes |
+|---|---|---|
+| `SRR26992864.fastq.gz` | Public ONT sample | Independent accession |
+| `SRR26992868.fastq.gz` | Public ONT sample | Independent accession; selected test dataset |
+| `SRR26992883.fastq.gz` | Public ONT sample | Original for SNP-distance control |
+| `CONTROL_SRR26992883.fastq.gz` | Local positive control | Duplicate of `SRR26992883.fastq.gz`; expected SNP distance **0**; uses a **prefix**, not the `_CONTROL` suffix |
+| `PRJNA1046639_STAAUR/` | Local project folder | Contains two items not individually identified in the screenshot; not counted as additional FASTQ files here |
+
+The supplied SRA metadata for PRJNA1046639 contain 15 runs (nonconsecutive accessions between `SRR26992864` and `SRR26992891`). White et al. (2024) describe the associated ONT outbreak investigation. The local positive-control file is a project-created duplicate, not a separately published accession.
 
 ### *Escherichia coli* O157:H7: published datasets and expected comparisons
 
@@ -168,7 +188,7 @@ The following accession-to-isolate assignments are taken from the **data availab
 | `SRR9987849.fastq.gz` | Greig et al. (2021) | Case A | ONT reads in the 2021 four-isolate outbreak study |
 | `SRR9987850.fastq.gz` | Greig et al. (2021) | Case C | ONT reads in the 2021 four-isolate outbreak study |
 | `SRR9987851.fastq.gz` | Greig et al. (2021) | Case B | ONT reads in the 2021 four-isolate outbreak study |
-| `SRR7477813_CONTROL.fastq.gz` | Local positive control (duplicate of `SRR7477813.fastq.gz`) | Same isolate as the original | Expected SNP distance to original: **0**; not an independent biological sample |
+| `SRR7477813_CONTROL.fastq.gz` | Local positive control | Same isolate as `SRR7477813` | Expected pairwise SNP distance to original: **0** |
 
 **Important distinction:** the 2019 study compared cases A and B and concluded that they were not epidemiologically linked. The 2021 study analyzed four linked outbreak isolates (A–D), with ONT accessions `SRR9987849` (A), `SRR9987851` (B), `SRR9987850` (C), and `SRR7477813` (D). Thus **`SRR7477813` is labelled Case B in the 2019 paper but Case D in the 2021 paper**; these labels are study-specific, and must not be conflated. Likewise, `SRR7477814` and `SRR9987849` are not the same accession despite both being called Case A in different papers.
 
