@@ -29,7 +29,7 @@ The environment specifications are provided in `environment-bacterial-wgs.yml` a
 Use the `trabajo` profile during the day when the computer is also needed for other tasks, and `completo` overnight or when the machine is idle. Profile selection is manual; the workflow does not automatically switch profiles based on the time of day.
 
 ```bash
-conda activate microbioma
+mamba activate microbioma
 
 # Daytime: lower resource usage
 python nextflow_menu.py
@@ -62,26 +62,32 @@ cd -   # return to the project directory
 
 A successful stub run does **not** validate biological results or the availability of every external dependency.
 
-## Running on limited hardware: daytime and overnight profiles
+## Execution profiles: current workstation
 
-The pipeline implements two **manually selected** resource profiles in `nextflow.config` (`profiles.trabajo` and `profiles.completo`). They were configured for a development laptop with **8 logical CPU threads and approximately 11 GiB of usable RAM**. The aim is to allow analyses to run while the computer remains usable during the day, or to allocate more resources when it is otherwise idle.
+The two profiles are **selected manually** in `nextflow.config` (`profiles.trabajo` and `profiles.completo`). The current configuration was adjusted for an Ubuntu workstation with **32 logical CPU threads, 64 GB RAM*. `trabajo` leaves more resources available for interactive work; `completo` is intended for an otherwise idle machine. Neither profile is selected automatically according to the time of day.
 
-| Configuration | `trabajo` — daytime / shared computer | `completo` — overnight / idle computer |
-|---|---|---|
-| Nextflow local executor CPUs | 5 | 7 |
-| Nextflow local executor memory | 6 GB | 10 GB |
-| Per-task resource limits | 5 CPUs, 6 GB | 7 CPUs, 10 GB |
-| Per-task time limit | 72 hours | 72 hours |
-| Kraken2 memory mapping | Enabled (avoids loading the entire database into RAM) | Disabled |
+| Configuration | `trabajo` — shared workstation | `completo` — idle workstation |
+|---|---:|---:|
+| Default `params.threads` | 12 | 16 |
+| Nextflow local executor CPUs (`executor.cpus`) | 20 | 28 |
+| Nextflow local executor memory (`executor.memory`) | 40 GB | 48 GB |
+| Per-task resource limits (`process.resourceLimits`) | 20 CPUs, 40 GB | 28 CPUs, 48 GB |
+| Kraken2 memory mapping | Enabled | Disabled |
+| Taxonomy process CPUs | 12 | 16 |
+| Characterization process CPUs | Up to 4 | Up to 4 |
+| Phase 2 process CPUs | 12 | 16 |
 | Process scheduling priority | `nice -n 19` and `ionice -c3` (if available) | Normal |
+
+The taxonomy, characterization and phase 2 process labels have their own memory requests in `nextflow.config`; the values in this table are executor budgets and resource limits, **not the RAM assigned to each task**. The current label settings request 4 GB for characterization and phase 2, and 4 GB (memory-mapped Kraken2) or 9 GB (without mapping) for taxonomy, multiplied by the retry attempt where configured.
 
 Choose the profile when launching a run:
 
 ```bash
-# Interactive menu: daytime profile is the default
+# Interactive menu: shared-workstation profile is the default
+mamba activate microbioma
 python nextflow_menu.py
 
-# Interactive menu: overnight / idle-machine profile
+# Interactive menu: idle-workstation profile
 CLONAL_PROFILE=completo python nextflow_menu.py
 
 # Direct launch using an existing samplesheet
@@ -90,6 +96,32 @@ CLONAL_PROFILE=completo python nextflow_menu.py
 ```
 
 The interactive menu selects the profile through `CLONAL_PROFILE` in `nextflow_menu.py`; `run.sh` passes the chosen profile to Nextflow. Both launchers apply reduced CPU/I/O scheduling priority for `trabajo`. **There is no automatic day/night scheduler or automatic profile switching.**
+
+### If the computer has fewer resources: use these settings
+
+**Do not use the current workstation budgets unchanged on a smaller computer.** The previous configuration was intended for a development laptop with **8 logical CPU threads and approximately 11 GiB of usable RAM**. It used the following values:
+
+| Setting in `nextflow.config` | Previous `trabajo` | Previous `completo` |
+|---|---:|---:|
+| `executor.cpus` | 5 | 7 |
+| `executor.memory` | 6 GB | 10 GB |
+| `process.resourceLimits.cpus` | 5 | 7 |
+| `process.resourceLimits.memory` | 6 GB | 10 GB |
+| `params.kraken_memory_mapping` | `true` | `false` |
+
+To adapt the pipeline, edit **`nextflow.config`**, specifically `profiles.trabajo` and `profiles.completo`: reduce `params.threads` so it does not exceed the CPU budget of the chosen profile; restore the `executor.*` and `process.resourceLimits.*` values above; and review the per-process `withLabel:taxonomia`, `withLabel:caracterizacion` and `withLabel:fase2` CPU/memory requests. Keep the requests compatible with the reduced limits. The previous laptop values are a **starting point, not a guarantee** that every tool or database will fit in memory.
+
+The launcher files **`run.sh` and `nextflow_menu.py` normally do not need to be changed** merely to reduce CPUs or RAM: they select and pass the profile. Review them only if changing how profiles are selected, launching behavior, or CPU/I/O priority. If using `config/analysis.yaml`, also review its free-RAM and free-disk warning thresholds for the smaller machine; these warnings do not replace Nextflow resource limits.
+
+Check the effective configuration from the project directory before running:
+
+```bash
+mamba activate microbioma
+nextflow config -profile trabajo -flat | grep -Ei 'threads|cpus|memory|executor'
+nextflow config -profile completo -flat | grep -Ei 'threads|cpus|memory|executor'
+```
+
+Make these changes **before launching a new analysis**, rather than modifying configuration files during an active run. If both workstation and laptop must be supported regularly, maintain separate Nextflow profiles or configuration files instead of repeatedly overwriting the same settings.
 
 In `nextflow.config`, `executor.cpus`, `executor.memory`, and `process.resourceLimits` define scheduling budgets and per-task resource requests/limits. They **do not constitute a strict operating-system-wide memory cap**. Real memory usage depends on the tools and input data. For exit statuses 137, 139, or 140, the workflow is configured to retry up to two times with increased memory requests, capped by the selected profile's `process.resourceLimits`. These exit statuses do not, by themselves, establish that an out-of-memory condition occurred.
 
@@ -108,6 +140,21 @@ The documented run outputs include the following files under `results/`:
 - `pipeline_execution.html`
 
 These reports help inspect task execution, performance, and resource usage.
+
+## Public sequencing datasets used or considered during development
+
+The project uses publicly available Oxford Nanopore WGS datasets to test its execution and to develop characterization and clonality-comparison procedures. The following NCBI SRA metadata tables have been reviewed. **A run appearing in these tables does not mean that it has already been processed or validated by this pipeline.**
+
+| Organism | NCBI BioProject | SRA study | Sequencing platform | Runs listed in the supplied metadata | Example run used in project work |
+|---|---|---|---|---:|---|
+| *Klebsiella pneumoniae* | [PRJNA1050168](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA1050168) | SRP476597 | Oxford Nanopore GridION | 33 | `SRR27145112` (control dataset) |
+| *Staphylococcus aureus* | [PRJNA1046639](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA1046639) | SRP475049 | Oxford Nanopore MinION | 15 | `SRR26992868` (selected test dataset) |
+
+- **PRJNA1050168:** 33 runs, `SRR27145089`–`SRR27145121` (consecutive accession numbers in the supplied SRA table); metadata indicate *K. pneumoniae* and GridION sequencing.
+- **PRJNA1046639:** 15 runs, from `SRR26992864` to `SRR26992891` (not a consecutive accession range); metadata indicate *S. aureus* and MinION sequencing. The exact accessions are available in the corresponding NCBI SRA run table.
+- ***Escherichia coli*:** `SRR7477813` has also been used in development/testing. Its BioProject association has **not been established from the two metadata files provided here**, so it is not attributed to either of the projects above.
+
+The counts above describe **available records in the supplied metadata**, not the number of samples analyzed successfully, the number of independent isolates, or the number of validated clonality comparisons. For a reproducible validation summary, document the actual run IDs selected, pipeline version, reference genome, coverage/QC criteria, analysis branch, and expected versus observed results separately. FASTQ files and derived results are not stored in this Git repository.
 
 ## Repository organization
 
