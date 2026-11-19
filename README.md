@@ -149,10 +149,29 @@ The project uses publicly available Oxford Nanopore WGS datasets to test its exe
 |---|---|---|---|---:|---|
 | *Klebsiella pneumoniae* | [PRJNA1050168](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA1050168) | SRP476597 | Oxford Nanopore GridION | 33 | `SRR27145112` (control dataset) |
 | *Staphylococcus aureus* | [PRJNA1046639](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA1046639) | SRP475049 | Oxford Nanopore MinION | 15 | `SRR26992868` (selected test dataset) |
+| *Escherichia coli* O157:H7 | [PRJNA315192](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA315192) | — | Oxford Nanopore MinION | 5 distinct accessions identified in local FASTQ filenames | `SRR7477813`, `SRR7477814`, `SRR9987849`, `SRR9987850`, `SRR9987851` |
 
 - **PRJNA1050168:** 33 runs, `SRR27145089`–`SRR27145121` (consecutive accession numbers in the supplied SRA table); metadata indicate *K. pneumoniae* and GridION sequencing.
 - **PRJNA1046639:** 15 runs, from `SRR26992864` to `SRR26992891` (not a consecutive accession range); metadata indicate *S. aureus* and MinION sequencing. The exact accessions are available in the corresponding NCBI SRA run table.
-- ***Escherichia coli*:** `SRR7477813` has also been used in development/testing. Its BioProject association has **not been established from the two metadata files provided here**, so it is not attributed to either of the projects above.
+- **PRJNA315192 (*E. coli* O157:H7):** the five ONT accessions visible in the local FASTQ folder match accessions explicitly reported by Greig et al. (2019, 2021). The `SRR7477813_CONTROL.fastq.gz` filename is a local control-labelled file, **not a sixth independent published sample**; its content has not been checked against `SRR7477813.fastq.gz`.
+
+### *Escherichia coli* O157:H7: published datasets and expected comparisons
+
+The following accession-to-isolate assignments are taken from the **data availability/deposition sections of the original publications**, rather than inferred from FASTQ filenames alone:
+
+| Local FASTQ | Published source | Isolate/case | Notes |
+|---|---|---|---|
+| `SRR7477813.fastq.gz` | Greig et al. (2019, 2021) | Case B (2019); Case D (2021) | ONT reads; used in both studies |
+| `SRR7477814.fastq.gz` | Greig et al. (2019) | Case A | ONT reads in the 2019 two-case comparison |
+| `SRR9987849.fastq.gz` | Greig et al. (2021) | Case A | ONT reads in the 2021 four-isolate outbreak study |
+| `SRR9987850.fastq.gz` | Greig et al. (2021) | Case C | ONT reads in the 2021 four-isolate outbreak study |
+| `SRR9987851.fastq.gz` | Greig et al. (2021) | Case B | ONT reads in the 2021 four-isolate outbreak study |
+| `SRR7477813_CONTROL.fastq.gz` | Local control-labelled file | Not a separate published case | Verify checksum/content before treating as a duplicate or control |
+
+**Important distinction:** the 2019 study compared cases A and B and concluded that they were not epidemiologically linked. The 2021 study analyzed four linked outbreak isolates (A–D), with ONT accessions `SRR9987849` (A), `SRR9987851` (B), `SRR9987850` (C), and `SRR7477813` (D). Thus **`SRR7477813` is labelled Case B in the 2019 paper but Case D in the 2021 paper**; these labels are study-specific, and must not be conflated. Likewise, `SRR7477814` and `SRR9987849` are not the same accession despite both being called Case A in different papers.
+
+**Published benchmark expectations (not pipeline results):** Greig et al. (2021) report 0 ONT-to-ONT SNP differences across the four outbreak samples after their filtering/masking strategy, whereas their Illumina analysis identified one SNP in one isolate. The studies emphasize masking prophage/repetitive regions and methylation-associated ONT errors, and careful interpretation of SNP distances. Different references, basecallers, filters, or masks may yield different counts; these published values are **comparison targets, not guaranteed outputs or completed validation**. Greig et al. (2019) additionally describe methylation-associated discrepancies between ONT and Illumina SNP calls.
+
 
 The counts above describe **available records in the supplied metadata**, not the number of samples analyzed successfully, the number of independent isolates, or the number of validated clonality comparisons. For a reproducible validation summary, document the actual run IDs selected, pipeline version, reference genome, coverage/QC criteria, analysis branch, and expected versus observed results separately. FASTQ files and derived results are not stored in this Git repository.
 
@@ -177,6 +196,8 @@ This is an independently assembled **Nextflow workflow** intended to implement a
 | Hetland et al. (2025) | ONT/Illumina sequencing, assembly quality control, and genomic characterization of diverse *Klebsiella pneumoniae* species complex isolates. |
 | Viehweger et al. (2021) | Context-aware genomic surveillance of *K. pneumoniae*, comparison of related isolates, variant analysis, and the importance of genomic and epidemiological context. |
 | White et al. (2024) | ONT-based surveillance of *Staphylococcus aureus*, rapid MLST, core-genome variant comparisons, and phylogenetic investigation of a suspected outbreak. |
+| Greig et al. (2019) | *E. coli* O157:H7 ONT/Illumina SNP comparison, methylation-associated errors, and variant masking; includes `SRR7477813` and `SRR7477814`. |
+| Greig et al. (2021) | Four-isolate *E. coli* O157:H7 outbreak comparison using long reads, core-genome SNPs and prophage variation; includes `SRR9987849`, `SRR9987850`, `SRR9987851`, and `SRR7477813`. |
 
 These publications provide **scientific rationale and comparison points**, not evidence that the current pipeline reproduces all published results. Exact algorithms, parameters, reference genomes, software versions, and outputs must be verified against the scripts and configuration in this repository. In particular, genomic similarity or small SNP distances alone must not be treated as definitive evidence of direct transmission.
 
@@ -185,6 +206,8 @@ These publications provide **scientific rationale and comparison points**, not e
 1. Hetland MAK, et al. (2025). *Complete genomes of 568 diverse Klebsiella pneumoniae species complex isolates from humans, animals, and marine sources in Norway from 2001 to 2020*. **Microbiology Resource Announcements**. https://doi.org/10.1128/mra.00931-24
 2. Viehweger A, et al. (2021). *Context-aware genomic surveillance reveals hidden transmission of a carbapenemase-producing Klebsiella pneumoniae*. **Microbial Genomics**, 7, 000741. https://doi.org/10.1099/mgen.0.000741
 3. White RT, et al. (2024). *Rapid identification and subsequent contextualization of an outbreak of methicillin-resistant Staphylococcus aureus in a neonatal intensive care unit using nanopore sequencing*. **Microbial Genomics**, 10, 001273. https://doi.org/10.1099/mgen.0.001273
+4. Greig DR, Jenkins C, Gharbia SE, Dallman TJ. (2019). *Comparison of single-nucleotide variants identified by Illumina and Oxford Nanopore technologies in the context of a potential outbreak of Shiga toxin-producing Escherichia coli*. **GigaScience**, 8, giz104. https://doi.org/10.1093/gigascience/giz104
+5. Greig DR, Jenkins C, Gharbia SE, Dallman TJ. (2021). *Analysis of a small outbreak of Shiga toxin-producing Escherichia coli O157:H7 using long-read sequencing*. **Microbial Genomics**, 7, 000545. https://doi.org/10.1099/mgen.0.000545
 
 ## Development, attribution, and reuse
 
