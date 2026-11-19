@@ -64,7 +64,7 @@ A successful stub run does **not** validate biological results or the availabili
 
 ## Execution profiles: current workstation
 
-The two profiles are **selected manually** in `nextflow.config` (`profiles.trabajo` and `profiles.completo`). The current configuration was adjusted for an Ubuntu workstation with **32 logical CPU threads, 64 GB RAM, and two 2 TB NVMe SSDs**. `trabajo` leaves more resources available for interactive work; `completo` is intended for an otherwise idle machine. Neither profile is selected automatically according to the time of day.
+The two profiles are **defined** in `nextflow.config` (`profiles.trabajo` and `profiles.completo`) and **selected when launching the pipeline**, without editing the configuration file each time. The current configuration was adjusted for an Ubuntu workstation with **32 logical CPU threads, 64 GB RAM, and two 2 TB NVMe SSDs**. `trabajo` leaves more resources available for interactive work; `completo` is intended for an otherwise idle machine. Neither profile is selected automatically according to the time of day.
 
 | Configuration | `trabajo` — shared workstation | `completo` — idle workstation |
 |---|---:|---:|
@@ -80,7 +80,7 @@ The two profiles are **selected manually** in `nextflow.config` (`profiles.traba
 
 The taxonomy, characterization and phase 2 process labels have their own memory requests in `nextflow.config`; the values in this table are executor budgets and resource limits, **not the RAM assigned to each task**. The current label settings request 4 GB for characterization and phase 2, and 4 GB (memory-mapped Kraken2) or 9 GB (without mapping) for taxonomy, multiplied by the retry attempt where configured.
 
-Choose the profile when launching a run:
+Choose the profile when launching a run. The profile name is passed as the first argument to `run.sh`; the interactive menu uses the `CLONAL_PROFILE` environment variable (default: `trabajo`). In either case, the launcher passes the selected profile to Nextflow using `-profile`.
 
 ```bash
 # Interactive menu: shared-workstation profile is the default
@@ -95,7 +95,7 @@ CLONAL_PROFILE=completo python nextflow_menu.py
 ./run.sh completo --samplesheet /path/to/my_samplesheet.tsv
 ```
 
-The interactive menu selects the profile through `CLONAL_PROFILE` in `nextflow_menu.py`; `run.sh` passes the chosen profile to Nextflow. Both launchers apply reduced CPU/I/O scheduling priority for `trabajo`. **There is no automatic day/night scheduler or automatic profile switching.**
+For example, `./run.sh completo --samplesheet /path/to/my_samplesheet.tsv` selects `profiles.completo` for that execution; `./run.sh trabajo ...` selects `profiles.trabajo`. The interactive menu selects the profile through `CLONAL_PROFILE` in `nextflow_menu.py`; `run.sh` passes the chosen profile to Nextflow. Both launchers apply reduced CPU/I/O scheduling priority for `trabajo`. **There is no automatic day/night scheduler or automatic profile switching.**
 
 ### If the computer has fewer resources: restore the previous laptop settings
 
