@@ -153,7 +153,9 @@ The project uses publicly available Oxford Nanopore WGS datasets to test its exe
 
 - **PRJNA1050168:** 33 runs, `SRR27145089`–`SRR27145121` (consecutive accession numbers in the supplied SRA table); metadata indicate *K. pneumoniae* and GridION sequencing.
 - **PRJNA1046639:** 15 runs, from `SRR26992864` to `SRR26992891` (not a consecutive accession range); metadata indicate *S. aureus* and MinION sequencing. The exact accessions are available in the corresponding NCBI SRA run table.
-- **PRJNA315192 (*E. coli* O157:H7):** the five ONT accessions visible in the local FASTQ folder match accessions explicitly reported by Greig et al. (2019, 2021). The `SRR7477813_CONTROL.fastq.gz` filename is a local control-labelled file, **not a sixth independent published sample**; its content has not been checked against `SRR7477813.fastq.gz`.
+- **PRJNA315192 (*E. coli* O157:H7):** the five ONT accessions visible in the local FASTQ folder match accessions explicitly reported by Greig et al. (2019, 2021). Files ending in `_CONTROL.fastq.gz` are deliberately duplicated from their corresponding original FASTQ files and are used as **positive controls with an expected pairwise SNP distance of 0**. They are not additional independent biological samples or published accessions.
+
+**Positive-control naming convention (all species):** any local FASTQ whose filename ends in `_CONTROL.fastq.gz` is an intentional duplicate of the corresponding FASTQ without `_CONTROL`. These duplicates are included to test the SNP-distance calculation, with an **expected distance of SNP = 0** between each original and its control. They must not be counted as independent isolates, additional SRA accessions, or evidence of separate transmission events. This is an expected test outcome, not a claim that the pipeline has already passed the test.
 
 ### *Escherichia coli* O157:H7: published datasets and expected comparisons
 
@@ -166,7 +168,7 @@ The following accession-to-isolate assignments are taken from the **data availab
 | `SRR9987849.fastq.gz` | Greig et al. (2021) | Case A | ONT reads in the 2021 four-isolate outbreak study |
 | `SRR9987850.fastq.gz` | Greig et al. (2021) | Case C | ONT reads in the 2021 four-isolate outbreak study |
 | `SRR9987851.fastq.gz` | Greig et al. (2021) | Case B | ONT reads in the 2021 four-isolate outbreak study |
-| `SRR7477813_CONTROL.fastq.gz` | Local control-labelled file | Not a separate published case | Verify checksum/content before treating as a duplicate or control |
+| `SRR7477813_CONTROL.fastq.gz` | Local positive control (duplicate of `SRR7477813.fastq.gz`) | Same isolate as the original | Expected SNP distance to original: **0**; not an independent biological sample |
 
 **Important distinction:** the 2019 study compared cases A and B and concluded that they were not epidemiologically linked. The 2021 study analyzed four linked outbreak isolates (A–D), with ONT accessions `SRR9987849` (A), `SRR9987851` (B), `SRR9987850` (C), and `SRR7477813` (D). Thus **`SRR7477813` is labelled Case B in the 2019 paper but Case D in the 2021 paper**; these labels are study-specific, and must not be conflated. Likewise, `SRR7477814` and `SRR9987849` are not the same accession despite both being called Case A in different papers.
 
