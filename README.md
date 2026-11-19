@@ -64,7 +64,7 @@ A successful stub run does **not** validate biological results or the availabili
 
 ## Execution profiles: current workstation
 
-The two profiles are **selected manually** in `nextflow.config` (`profiles.trabajo` and `profiles.completo`). The current configuration was adjusted for an Ubuntu workstation with **32 logical CPU threads, 64 GB RAM*. `trabajo` leaves more resources available for interactive work; `completo` is intended for an otherwise idle machine. Neither profile is selected automatically according to the time of day.
+The two profiles are **selected manually** in `nextflow.config` (`profiles.trabajo` and `profiles.completo`). The current configuration was adjusted for an Ubuntu workstation with **32 logical CPU threads, 64 GB RAM, and two 2 TB NVMe SSDs**. `trabajo` leaves more resources available for interactive work; `completo` is intended for an otherwise idle machine. Neither profile is selected automatically according to the time of day.
 
 | Configuration | `trabajo` — shared workstation | `completo` — idle workstation |
 |---|---:|---:|
@@ -97,7 +97,7 @@ CLONAL_PROFILE=completo python nextflow_menu.py
 
 The interactive menu selects the profile through `CLONAL_PROFILE` in `nextflow_menu.py`; `run.sh` passes the chosen profile to Nextflow. Both launchers apply reduced CPU/I/O scheduling priority for `trabajo`. **There is no automatic day/night scheduler or automatic profile switching.**
 
-### If the computer has fewer resources: use these settings
+### If the computer has fewer resources: restore the previous laptop settings
 
 **Do not use the current workstation budgets unchanged on a smaller computer.** The previous configuration was intended for a development laptop with **8 logical CPU threads and approximately 11 GiB of usable RAM**. It used the following values:
 
@@ -167,3 +167,29 @@ The counts above describe **available records in the supplied metadata**, not th
 - `run.sh`, `nextflow_menu.py`: execution entry points.
 
 Large sequencing datasets, local databases, execution results, and Nextflow working directories are intentionally excluded from Git tracking. Local historical code under `_legacy/` is also excluded.
+
+## Scientific background and methodological provenance
+
+This is an independently assembled **Nextflow workflow** intended to implement and evaluate published approaches to bacterial WGS characterization, genomic comparison, and clonality assessment with ONT data. Its design draws on the literature below; **citing a study does not imply that its authors developed, endorsed, or validated this workflow**, or that every analysis described in that study has been implemented here.
+
+| Publication | Relevance to the project |
+|---|---|
+| Hetland et al. (2025) | ONT/Illumina sequencing, assembly quality control, and genomic characterization of diverse *Klebsiella pneumoniae* species complex isolates. |
+| Viehweger et al. (2021) | Context-aware genomic surveillance of *K. pneumoniae*, comparison of related isolates, variant analysis, and the importance of genomic and epidemiological context. |
+| White et al. (2024) | ONT-based surveillance of *Staphylococcus aureus*, rapid MLST, core-genome variant comparisons, and phylogenetic investigation of a suspected outbreak. |
+
+These publications provide **scientific rationale and comparison points**, not evidence that the current pipeline reproduces all published results. Exact algorithms, parameters, reference genomes, software versions, and outputs must be verified against the scripts and configuration in this repository. In particular, genomic similarity or small SNP distances alone must not be treated as definitive evidence of direct transmission.
+
+### References
+
+1. Hetland MAK, et al. (2025). *Complete genomes of 568 diverse Klebsiella pneumoniae species complex isolates from humans, animals, and marine sources in Norway from 2001 to 2020*. **Microbiology Resource Announcements**. https://doi.org/10.1128/mra.00931-24
+2. Viehweger A, et al. (2021). *Context-aware genomic surveillance reveals hidden transmission of a carbapenemase-producing Klebsiella pneumoniae*. **Microbial Genomics**, 7, 000741. https://doi.org/10.1099/mgen.0.000741
+3. White RT, et al. (2024). *Rapid identification and subsequent contextualization of an outbreak of methicillin-resistant Staphylococcus aureus in a neonatal intensive care unit using nanopore sequencing*. **Microbial Genomics**, 10, 001273. https://doi.org/10.1099/mgen.0.001273
+
+## Development, attribution, and reuse
+
+The workflow was initiated as an independent research/software-development project in response to a general need for bacterial isolate characterization and clonality assessment. Its development and testing have used publicly accessible scientific publications and sequencing datasets. The Nextflow orchestration and project-specific integration are distinct from the external tools, databases, and published methods on which analyses may rely. Each external component remains subject to its own license and citation requirements.
+
+**Development status:** experimental; validation is ongoing. This software must not be used as the sole basis for clinical diagnosis, infection-control decisions, or claims of direct transmission.
+
+**License status:** no open-source license has yet been assigned to this repository. Public visibility on GitHub does not, by itself, grant permission to copy, modify, or redistribute its code. A `LICENSE` file may be added after confirming code ownership and third-party licensing obligations.
