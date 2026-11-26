@@ -83,6 +83,13 @@ MIN_MAPQ="${MIN_MAPQ:-20}"
 MIN_AF="${MIN_AF:-0.80}"
 MIN_BQ="${MIN_BQ:-5}"
 HOMOPOLYMER_LEN="${HOMOPOLYMER_LEN:-7}"
+# AF mínima de la OTRA muestra para considerar "ambiguo" un sitio (tabla comparada, distancia C).
+AMBIGUOUS_MIN_AF="${AMBIGUOUS_MIN_AF:-0.30}"
+# Excluir del core los sitios con motivos de metilación de la especie (Dam/Dcm en E. coli).
+# En especies sin motivos definidos la máscara queda vacía y no cambia nada.
+MASK_METHYLATION_MOTIFS="${MASK_METHYLATION_MOTIFS:-true}"
+[[ "$MASK_METHYLATION_MOTIFS" == true || "$MASK_METHYLATION_MOTIFS" == false ]] || die "MASK_METHYLATION_MOTIFS debe ser true o false"
+PHASE2_READS="${PHASE2_READS:-original_fastq}"
 THREADS="${THREADS:-4}"
 # minimap2 y samtools sort corren simultaneamente en una tuberia.
 # Repartir hilos evita solicitar 2*THREADS a un unico proceso Nextflow.
@@ -95,6 +102,40 @@ else
     MAP_THREADS=1
     SORT_THREADS=1
 fi
+# Concurrencia dinámica por muestras: un proceso BCFtools por muestra activa.
+# Cada tarea de muestra ejecuta también minimap2 | samtools sort, que requiere
+# dos procesos simultáneos; limitamos la concurrencia para no sobreasignar CPU.
+# SAMPLE_JOBS=auto (por defecto) usa hasta 16 muestras, acotadas por THREADS/2.
+# SAMPLE_JOBS=N permite fijar un límite inferior sin cambiar la metodología.
+SAMPLE_JOBS="${SAMPLE_JOBS:-auto}"
+PAIR_JOBS="${PAIR_JOBS:-4}"
+[[ "$PAIR_JOBS" =~ ^[1-9][0-9]*$ ]] || die "PAIR_JOBS debe ser un entero positivo"
+[[ "$THREADS" =~ ^[1-9][0-9]*$ ]] || die "THREADS debe ser un entero positivo"
+if [[ "$SAMPLE_JOBS" != auto ]]; then
+    [[ "$SAMPLE_JOBS" =~ ^[1-9][0-9]*$ ]] || die "SAMPLE_JOBS debe ser auto o un entero positivo"
+fi
+SAMPLE_CAP=$(( THREADS / 2 ))
+(( SAMPLE_CAP < 1 )) && SAMPLE_CAP=1
+(( SAMPLE_CAP > 16 )) && SAMPLE_CAP=16
+if [[ "$SAMPLE_JOBS" == auto ]]; then
+    SAMPLE_JOBS="$SAMPLE_CAP"
+else
+    (( SAMPLE_JOBS > SAMPLE_CAP )) && SAMPLE_JOBS="$SAMPLE_CAP"
+fi
+# Distribución de hilos para mapeo, GATK y Clair3; BCFtools se ejecuta
+# sin --threads (su cálculo principal no se paraleliza con ese parámetro).
+SAMPLE_THREADS=$(( THREADS / SAMPLE_JOBS ))
+(( SAMPLE_THREADS < 1 )) && SAMPLE_THREADS=1
+
+# Esperar a todos los procesos de un lote y propagar cualquier error.
+wait_batch() {
+    local pid rc=0
+    for pid in "$@"; do
+        wait "$pid" || rc=1
+    done
+    (( rc == 0 )) || die "Falló un trabajo paralelo de fase 2"
+}
+
 AUTO_MAX_REFERENCES="${AUTO_MAX_REFERENCES:-8}"
 SIGNAL_DIR="${SIGNAL_DIR:-}"
 REF_SELECTION_MODE="auto"
@@ -104,6 +145,7 @@ FIXED_REFERENCE_CHR="${FIXED_REFERENCE_CHR:-true}"
 FIXED_REFERENCE_DESC="${FIXED_REFERENCE_DESC:-fixed study reference}"
 CLAIR3_ENV="clair3_env"
 CLAIR3_ENV_PREFIX="${CLAIR3_ENV_PREFIX:-/home/frc/miniforge3/envs/$CLAIR3_ENV}"
+export CLAIR3_ENV_PREFIX
 CLAIR3_MODELS_DIR="$CLAIR3_ENV_PREFIX/bin/models"
 ENABLE_GATK="${ENABLE_GATK:-false}"
 GATK_JAR="${GATK_JAR:-}"
@@ -139,10 +181,17 @@ do
         [[ "${FINAL_SPECIES[$i]}" == "${FINAL_SPECIES[$j]}" ]] || die "Fase 2 automática requiere aislados de la misma especie"
     done
 done
-for f in compute_snp_distance.py compute_clair3_snp_distance.py methylation_motif_sensitivity.py run_clair3_bacterial.sh summarize_four_branches.py make_repeat_mask.sh make_prophage_mask.sh analyze_ont_artifacts.py discover_references.py reference_group_qc.py select_reference.py analyze_methylation.py build_snp_matrix.py build_tree.py pipeline_summary.py render_report.py make_homopolymer_mask.py
+for f in compute_snp_distance.py compute_clair3_snp_distance.py methylation_motif_sensitivity.py run_clair3_bacterial.sh summarize_four_branches.py make_repeat_mask.sh make_prophage_mask.sh analyze_ont_artifacts.py discover_references.py reference_group_qc.py select_reference.py analyze_methylation.py build_snp_matrix.py build_tree.py pipeline_summary.py render_report.py make_homopolymer_mask.py make_methylation_motif_mask.py distancias_comparadas.py
 do
     [[ -f "$SCRIPT_DIR/$f" ]] || die "Falta $SCRIPT_DIR/$f"
 done
+[[ -d "$SCRIPT_DIR/species" ]] || die "Falta $SCRIPT_DIR/species/"
+if [[ "$ENABLE_GATK" == true ]]; then
+    for f in run_gatk_validation.py compare_gatk_bcftools.py
+    do
+        [[ -f "$SCRIPT_DIR/$f" ]] || die "Falta $SCRIPT_DIR/$f"
+    done
+fi
 PIPELINE_START=$(date +%s)
 cd "$OUT"
 if [[ -s selected_reference.tsv ]]; then
@@ -160,6 +209,8 @@ resolve_clair3_model() {
     local fq="${1:-}" hint="" chemistry="" caller="" version=""
     [[ "$ENABLE_CLAIR3" == true ]] || return 1
     [[ -n "$CLAIR3_MODEL_PATH" && -d "$CLAIR3_MODEL_PATH" ]] && { printf '%s\n' "$CLAIR3_MODEL_PATH"; return 0; }
+    # Modelo indicado por nombre (p. ej. r941_prom_sup_g5014) y presente en la carpeta de modelos.
+    [[ "$CLAIR3_MODEL" != auto && -d "$CLAIR3_MODELS_DIR/$CLAIR3_MODEL" ]] && { printf '%s\n' "$CLAIR3_MODELS_DIR/$CLAIR3_MODEL"; return 0; }
     [[ -d "$CLAIR3_MODELS_DIR" && -r "$fq" ]] || return 1
     if [[ "$fq" == *.gz ]]
     then
@@ -186,7 +237,7 @@ resolve_clair3_model() {
     else
         return 1
     fi
-    version="$(grep -Eo 'v[0-9]+([._][0-9]+){1,2}' <<<"$hint" | head -1 | tr '.' '0' || true)"
+    version="$(grep -Eo 'v[0-9]+([._][0-9]+){1,2}' <<<"$hint" | head -1 | tr -d '._' || true)"
     mapfile -t C3C < <(find "$CLAIR3_MODELS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E "^${chemistry}.*_${caller}(_|$)" | sort)
     ((${#C3C[@]})) || return 1
     if [[ -n "$version" ]]
@@ -240,6 +291,26 @@ for accession, chrom, description in get_species_config(sys.argv[1]).get('legacy
 PYREF
 }
 
+# Reintenta un comando que depende de la red (NCBI) con espera creciente.
+# Un corte puntual de DNS o de conexión no debe tumbar toda la Fase 2.
+# Intentos y espera inicial ajustables: NET_RETRIES (5) y NET_RETRY_WAIT (10 s).
+retry_net() {
+    local n=1 max="${NET_RETRIES:-5}" wait="${NET_RETRY_WAIT:-10}"
+    while true; do
+        if "$@"; then
+            return 0
+        fi
+        if (( n >= max )); then
+            return 1
+        fi
+        printf '[%s] AVISO: falló (intento %d/%d): %s -- reintento en %ds\n' \
+            "$(date +%H:%M:%S)" "$n" "$max" "${*:1:3}" "$wait" >&2
+        sleep "$wait"
+        wait=$((wait * 2))
+        n=$((n + 1))
+    done
+}
+
 # Descarga la referencia elegida. Para accesiones GCF/GCA utiliza NCBI
 # Datasets; para accesiones nucleotídicas utiliza EDirect/EUtils mediante curl.
 # Si CHR=true se eliminan secuencias cuyo encabezado contiene 'plasmid', de
@@ -261,28 +332,51 @@ download_ref() {
         return
     fi
     [[ -s "$rd/$acc.fasta" ]] && return
+    # Caché local: db/references/<Especie>/<accesión>/ (FASTA ya de solo cromosoma + GFF).
+    # Una accesión con versión es siempre el mismo genoma, así que usar la copia local
+    # equivale a descargarla, sin depender de la red. Solo se usa si hay FASTA y GFF
+    # (el GFF se necesita para la máscara de profagos).
+    local cache="${REFERENCE_CACHE_DIR:-$SCRIPT_DIR/../db/references}/${SP// /_}/$acc"
+    if [[ -s "$cache/$acc.fasta" ]] && compgen -G "$cache/*.gff*" >/dev/null
+    then
+        log "Usando referencia local $acc ($cache)"
+        cp "$cache/$acc.fasta" "$rd/$acc.fasta" || die "No se pudo copiar la referencia local $acc"
+        local g
+        for g in "$cache"/*.gff "$cache"/*.gff3
+        do
+            [[ -e "$g" ]] && cp "$g" "$rd/"
+        done
+        samtools faidx "$rd/$acc.fasta" || die "samtools faidx falló para $acc"
+        return
+    fi
     log "Descargando $acc"
     if [[ "$acc" == GCF_* || "$acc" == GCA_* ]]
     then
         need datasets
-        (cd "$rd"
-        datasets download genome accession "$acc" --include genome,gff3 --filename x.zip
-        unzip -oq x.zip -d dl
-        find dl -name '*.fna' -exec cat {} + \
-        > "$acc.raw.fasta"
-        find dl -name '*.gff' -o -name '*.gff3' | head -1 | xargs -r cp -t .
-        rm -rf x.zip dl)
+        # Cada paso lleva "|| exit 1": esta función puede ejecutarse dentro de un
+        # contexto donde set -e no actúa (candidatas AUTO), y un paso fallido no debe
+        # dejar pasar la descarga como si hubiera funcionado.
+        (cd "$rd" || exit 1
+        retry_net bash -c 'rm -rf x.zip dl; datasets download genome accession "$1" --include genome,gff3 --filename x.zip' _ "$acc" || exit 1
+        unzip -oq x.zip -d dl || exit 1
+        find dl -name '*.fna' -exec cat {} + > "$acc.raw.fasta" || exit 1
+        [[ -s "$acc.raw.fasta" ]] || exit 1
+        find dl -name '*.gff' -o -name '*.gff3' | head -1 | xargs -r cp -t . || exit 1
+        rm -rf x.zip dl) \
+            || die "No se pudo descargar $acc de NCBI tras ${NET_RETRIES:-5} intentos (¿red/DNS?)"
     else
-        curl -fsS "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=$acc&rettype=fasta&retmode=text" -o "$rd/$acc.raw.fasta"
-        curl -fsS "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=$acc&rettype=gff3&retmode=text" -o "$rd/$acc.gff3" || true
+        retry_net curl -fsS "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=$acc&rettype=fasta&retmode=text" -o "$rd/$acc.raw.fasta" \
+            || die "No se pudo descargar $acc de NCBI tras ${NET_RETRIES:-5} intentos (¿red/DNS?)"
+        retry_net curl -fsS "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=$acc&rettype=gff3&retmode=text" -o "$rd/$acc.gff3" || true
     fi
     if [[ "$chr" == true ]]
     then
-        seqkit grep -v -r -n -i -p plasmid "$rd/$acc.raw.fasta" > "$rd/$acc.fasta"
+        seqkit grep -v -r -n -i -p plasmid "$rd/$acc.raw.fasta" > "$rd/$acc.fasta" || die "Falló el filtrado de plásmidos de $acc"
     else
-        mv "$rd/$acc.raw.fasta" "$rd/$acc.fasta"
+        mv "$rd/$acc.raw.fasta" "$rd/$acc.fasta" || die "No se pudo preparar el FASTA de $acc"
     fi
-    samtools faidx "$rd/$acc.fasta"
+    [[ -s "$rd/$acc.fasta" ]] || die "FASTA vacío para $acc"
+    samtools faidx "$rd/$acc.fasta" || die "samtools faidx falló para $acc"
 }
 # -----------------------------------------------------------------------------
 # MAPPING, GENOMA CALLABLE Y LLAMADA DE VARIANTES
@@ -302,9 +396,13 @@ process_sample() {
         local st pid
         st=$(date +%s)
         progress "RUN minimap2 + samtools sort $id"
-        { minimap2 -ax map-ont -t "$MAP_THREADS" "$ref" "$fq" | samtools sort -@ "$SORT_THREADS" -o "$od/$id.sorted.bam" -
+        # El BAM se escribe con nombre temporal y se renombra solo si todo terminó bien:
+        # una ejecución interrumpida no deja un BAM truncado que luego se tome por válido.
+        rm -f "$od/$id.sorted.tmp.bam"
+        { minimap2 -ax map-ont -t "$MAP_THREADS" "$ref" "$fq" | samtools sort -@ "$SORT_THREADS" -o "$od/$id.sorted.tmp.bam" -
     } >"$od/$id.mapping.log" 2>&1 & pid=$!
     heartbeat_wait "$pid" "mapping $id" "$st"
+    mv "$od/$id.sorted.tmp.bam" "$od/$id.sorted.bam"
     samtools index "$od/$id.sorted.bam"
 fi
 # mosdepth calcula profundidad usando solo alineamientos con MAPQ >= MIN_MAPQ.
@@ -327,7 +425,7 @@ else
     local st pid
     st=$(date +%s)
     progress "RUN bcftools SNP calling $id"
-    { bcftools mpileup -Ou --threads "$THREADS" -a FORMAT/AD,FORMAT/DP -q "$MIN_MAPQ" -Q "$MIN_BQ" -d 400 -f "$ref" "$od/$id.sorted.bam" | bcftools call -Ou -m -v --ploidy 1 | bcftools norm -Ou -f "$ref" | bcftools sort -Oz -o "$od/$id.vcf.gz"
+    { bcftools mpileup -Ou -a FORMAT/AD,FORMAT/DP -q "$MIN_MAPQ" -Q "$MIN_BQ" -d 400 -f "$ref" "$od/$id.sorted.bam" | bcftools call -Ou -m -v --ploidy 1 | bcftools norm -Ou -f "$ref" | bcftools sort -Oz -o "$od/$id.vcf.gz"
 } >"$od/$id.bcftools.log" 2>&1 & pid=$!
 heartbeat_wait "$pid" "bcftools $id" "$st"
 bcftools index -t "$od/$id.vcf.gz"
@@ -401,12 +499,28 @@ case "$CH" in
     # después una única referencia común según el QC agregado.
     DISC="reference_candidates_${SP// /_}.ncbi.tsv"
     progress "AUTO: buscando referencias candidatas de $SP en NCBI Datasets..."
-    if python3 "$SCRIPT_DIR/discover_references.py" "$SP" "$DISC" --max-candidates "$AUTO_MAX_REFERENCES"
+    if NET_RETRIES=3 NET_RETRY_WAIT=5 retry_net python3 "$SCRIPT_DIR/discover_references.py" "$SP" "$DISC" --max-candidates "$AUTO_MAX_REFERENCES"
     then
         mapfile -t SELECT < <(awk -F'\t' 'NR>1 && $1!="" {print $1"|"$2"|"$3}' "$DISC")
     else
-        echo "AVISO: descubrimiento NCBI falló; se usa el catálogo curado como fallback." >&2
+        echo "AVISO: descubrimiento NCBI falló; se usa el catálogo curado y las referencias locales como fallback." >&2
         SELECT=("${CANDS[@]}")
+        # Añade las referencias guardadas en db/references/<Especie>/ que no estén ya en el catálogo.
+        LOCAL_ROOT="${REFERENCE_CACHE_DIR:-$SCRIPT_DIR/../db/references}/${SP// /_}"
+        if [[ -d "$LOCAL_ROOT" ]]
+        then
+            for LD in "$LOCAL_ROOT"/*/
+            do
+                LACC="$(basename "$LD")"
+                [[ -s "$LD/$LACC.fasta" ]] || continue
+                LKNOWN=false
+                for LC in "${SELECT[@]}"
+                do
+                    [[ "${LC%%|*}" == "$LACC" ]] && LKNOWN=true
+                done
+                [[ "$LKNOWN" == true ]] || SELECT+=("$LACC|true|referencia local")
+            done
+        fi
     fi
     ((${#SELECT[@]} > 0)) || die "No se encontraron referencias candidatas para selección automática de $SP"
     echo "Candidatas que pasarán a QC de grupo:"
@@ -450,13 +564,21 @@ then
     printf 'sample\treference\tmapped_reads\ttotal_reads\tmean_depth\tcallable_bp\n' > "$MET"
     CAND_NO=0
     CAND_TOTAL=${#SELECT[@]}
+    EVALUATED=()
     for R0 in "${SELECT[@]}"
     do
         CAND_NO=$((CAND_NO+1))
         IFS='|' read -r A0 C0 D0 <<<"$R0"
         progress "[AUTO REFERENCIA $CAND_NO/$CAND_TOTAL] evaluando $A0"
         RD0="ref_${A0}"
-        download_ref "$A0" "$C0" "$RD0"
+        # Si una candidata no se puede obtener (sin red y sin copia local) se omite;
+        # solo es fatal si no queda ninguna.
+        if ! ( download_ref "$A0" "$C0" "$RD0" )
+        then
+            echo "AVISO: candidata $A0 no disponible (sin red ni copia local); se omite." >&2
+            continue
+        fi
+        EVALUATED+=("$R0")
         RF0="$RD0/$A0.fasta"
         SA="$BASE_ID"
         FQ0="$BASE_FQ"
@@ -465,7 +587,9 @@ then
         BM="$QD/$SA.bam"
         if [[ ! -s "$BM" ]]
         then
-            minimap2 -ax map-ont -t "$MAP_THREADS" "$RF0" "$FQ0" 2>"$QD/mapping.log" | samtools sort -@ "$SORT_THREADS" -o "$BM" -
+            rm -f "$QD/$SA.tmp.bam"
+            minimap2 -ax map-ont -t "$MAP_THREADS" "$RF0" "$FQ0" 2>"$QD/mapping.log" | samtools sort -@ "$SORT_THREADS" -o "$QD/$SA.tmp.bam" -
+            mv "$QD/$SA.tmp.bam" "$BM"
             samtools index "$BM"
         fi
         TOTAL=$(seqkit stats -T "$FQ0" | awk 'NR==2{print $4}')
@@ -474,6 +598,7 @@ then
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
             "$SA" "$A0" "$MAPPED" "$TOTAL" "$MEAN" "$CALL" >> "$MET"
     done
+    ((${#EVALUATED[@]} > 0)) || die "Ninguna referencia candidata disponible para $SP (sin red y sin copia local en db/references/${SP// /_}/)"
     GM="reference_selection_${SP// /_}.group.tsv"
     RK="reference_selection_${SP// /_}.ranking.tsv"
     python3 "$SCRIPT_DIR/reference_group_qc.py" "$MET" "$GM"
@@ -506,16 +631,45 @@ do
     #   - homopolímeros: regiones especialmente propensas a error ONT;
     #   - repeats: regiones repetitivas que pueden producir mapeos ambiguos;
     #   - prophage: regiones móviles/profágicas cuando el GFF permite detectarlas.
-    # Las tres se fusionan en combined_mask.bed y se excluyen del core comparable.
+    # Se fusionan en combined_mask.bed (más los motivos de metilación si están activados)
+    # y se excluyen del core comparable.
     GFF="$(find "$RD" -maxdepth 1 \( -name '*.gff' -o -name '*.gff3' \) | head -1)"
     [[ -n "$GFF" ]] || GFF=none
     bash "$SCRIPT_DIR/make_prophage_mask.sh" "$GFF" "$RD/$ACC.prophage_mask.bed"
-    cat "$RD/$ACC.homopolymer_mask.bed" "$RD/$ACC.repeat_mask.bed" "$RD/$ACC.prophage_mask.bed" | sort -k1,1 -k2,2n | bedtools merge -i - > "$RD/$ACC.combined_mask.bed"
+    # Motivos de metilación de la especie (solo los marcados methylation_related en bin/species/).
+    # NO demuestra metilación: excluye todos los sitios con el motivo, estén metilados o no.
+    # El BED se genera siempre (la tabla comparada A/B/C/D lo necesita); solo entra en la
+    # máscara del core si MASK_METHYLATION_MOTIFS=true.
+    python3 "$SCRIPT_DIR/make_methylation_motif_mask.py" "$REF" "$SP" "$RD/$ACC.methylation_motif_mask.bed" 2> "$RD/$ACC.methylation_motif_mask.log" \
+        || die "Falló make_methylation_motif_mask.py (ver $RD/$ACC.methylation_motif_mask.log)"
+    MOTIF_MSG="$(tr '\n' ' ' < "$RD/$ACC.methylation_motif_mask.log")"
+    MOTIF_REPORT="${MOTIF_REPORT:-}${ACC}: ${MOTIF_MSG}| "
+    progress "$MOTIF_MSG"
+    if grep -q 'motivos=ninguno' "$RD/$ACC.methylation_motif_mask.log"
+    then
+        progress "AVISO: la especie '$SP' no tiene motivos de metilación definidos en bin/species/; la distancia B es igual a la A."
+    fi
+    MASK_FILES=("$RD/$ACC.homopolymer_mask.bed" "$RD/$ACC.repeat_mask.bed" "$RD/$ACC.prophage_mask.bed")
+    [[ "$MASK_METHYLATION_MOTIFS" == true ]] && MASK_FILES+=("$RD/$ACC.methylation_motif_mask.bed")
+    cat "${MASK_FILES[@]}" | sort -k1,1 -k2,2n | bedtools merge -i - > "$RD/$ACC.combined_mask.bed"
     SNO=0
     STOTAL=${#IDX[@]}
+    # Nunca lanzar más tareas que muestras presentes en este grupo.
+    GROUP_JOBS="$SAMPLE_JOBS"
+    (( GROUP_JOBS > STOTAL )) && GROUP_JOBS="$STOTAL"
+    GROUP_THREADS=$(( THREADS / GROUP_JOBS ))
+    (( GROUP_THREADS < 1 )) && GROUP_THREADS=1
+    progress "CONCURRENCIA: $GROUP_JOBS muestra(s) simultánea(s); BCFtools sin --threads; $GROUP_THREADS hilo(s) presupuestados por muestra"
+    sample_pids=()
     for i in "${IDX[@]}"
     do
         SNO=$((SNO+1))
+        (
+        THREADS="$GROUP_THREADS"
+        MAP_THREADS=$(( (THREADS * 3) / 4 ))
+        (( MAP_THREADS < 1 )) && MAP_THREADS=1
+        SORT_THREADS=$(( THREADS - MAP_THREADS ))
+        (( SORT_THREADS < 1 )) && SORT_THREADS=1
         process_sample "${FINAL_IDS[$i]}" "${FINAL_FQ[$i]}" "$RD" "$REF" "$SNO" "$STOTAL"
         # Evidencia de metilación real: MM/ML en BAM o señal POD5/FAST5.
         # Si no existe, registra "not_available"; no infiere metilación.
@@ -563,7 +717,14 @@ do
                 fi
             fi
         fi
+        ) &
+        sample_pids+=("$!")
+        if (( ${#sample_pids[@]} >= GROUP_JOBS )); then
+            wait_batch "${sample_pids[@]}"
+            sample_pids=()
+        fi
     done
+    ((${#sample_pids[@]} == 0)) || wait_batch "${sample_pids[@]}"
     mkdir -p "$RD/pairs"
     # Número de comparaciones únicas n(n-1)/2 dentro del grupo.
     PAIR_TOTAL=$(( ${#IDX[@]} * (${#IDX[@]}-1) / 2 ))
@@ -573,6 +734,8 @@ do
     # 2) sustracción de la máscara combinada;
     # 3) distancia SNP aplicando DP y AF;
     # 4) anotación de contextos susceptibles a artefactos ONT.
+    pair_pids=()
+    pair_rows=()
     for ((x=0;x<${#IDX[@]};x++))
     do
         for ((y=x+1;y<${#IDX[@]};y++))
@@ -584,6 +747,8 @@ do
             B="${FINAL_IDS[$ib]}"
             progress "[PAR $PAIR_NO/$PAIR_TOTAL] $A vs $B | ref=$ACC"
             P="$RD/pairs/${A}_vs_${B}"
+            pair_rows+=("$P.comparison_row.tsv")
+            (
             bedtools intersect -a "$RD/$A/$A.callable.bed" -b "$RD/$B/$B.callable.bed" | bedtools subtract -a - -b "$RD/$ACC.combined_mask.bed" | sort -k1,1 -k2,2n | bedtools merge -i - > "$P.shared.bed"
 
             # RAMA 1 — BCFtools actual: NO se cambia.
@@ -596,7 +761,7 @@ do
             python3 "$SCRIPT_DIR/methylation_motif_sensitivity.py" "$P.snp_details.tsv" "$REF" "$P.bcftools_methylation_sensitivity.tsv" --species "$SP" --caller "BCFtools"
 
             IFS=$'\t' read -r aa bb bp snp rate dp af det rja rjb < <(tail -1 "$P.snp_distance.tsv")
-            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$A" "$B" "$SP" "$ACC" "$bp" "$snp" "$rate" "$dp" "$af" >> all_references_comparison.tsv
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$A" "$B" "$SP" "$ACC" "$bp" "$snp" "$rate" "$dp" "$af" > "$P.comparison_row.tsv"
 
             # RAMA 5 — GATK3; distancia con regiones callable/máscaras idénticas.
             if [[ "$ENABLE_GATK" == true ]]; then
@@ -617,8 +782,34 @@ do
             else
                 python3 "$SCRIPT_DIR/summarize_four_branches.py" --sample-a "$A" --sample-b "$B" --species "$SP" --reference "$ACC" --bcf-distance "$P.snp_distance.tsv" --bcf-methyl "$P.bcftools_methylation_sensitivity.tsv" --out "$P.four_branch_comparison.tsv"
             fi
+            ) &
+            pair_pids+=("$!")
+            if (( ${#pair_pids[@]} >= PAIR_JOBS )); then
+                wait_batch "${pair_pids[@]}"
+                pair_pids=()
+            fi
         done
     done
+    ((${#pair_pids[@]} == 0)) || wait_batch "${pair_pids[@]}"
+    # El TSV global se escribe en el orden original, sin escrituras concurrentes.
+    for row in "${pair_rows[@]}"; do
+        [[ -s "$row" ]] || die "Falta resultado del par: $row"
+        cat "$row" >> all_references_comparison.tsv
+    done
+    # Tabla comparada A (cruda) / B (con máscara de motivos) / C (sin ambiguos) / D (consenso
+    # BCFtools+GATK). No remapea: lee los VCF y máscaras ya generados. Un fallo aquí no
+    # detiene la fase 2 (es un análisis de sensibilidad, no la distancia principal).
+    CMP_CHECK=()
+    [[ "$MASK_METHYLATION_MOTIFS" == true ]] && CMP_CHECK=(--check-against-pairs)
+    progress "Tabla comparada de distancias (A/B/C/D) | ref=$ACC"
+    if python3 "$SCRIPT_DIR/distancias_comparadas.py" "$RD" --min-dp "$MIN_DEPTH" --min-af "$MIN_AF" \
+            --ambiguous-min-af "$AMBIGUOUS_MIN_AF" --out "$RD/distancias_comparadas.tsv" \
+            ${CMP_CHECK[@]+"${CMP_CHECK[@]}"} > "$RD/distancias_comparadas.log" 2>&1
+    then
+        grep -q 'DIFIERE' "$RD/distancias_comparadas.log" && progress "AVISO: la tabla comparada (B) difiere de la distancia del pipeline; ver $RD/distancias_comparadas.log"
+    else
+        progress "AVISO: no se pudo generar la tabla comparada; ver $RD/distancias_comparadas.log"
+    fi
 done
 done
 # -----------------------------------------------------------------------------
@@ -630,6 +821,22 @@ if [[ -s snp_distance_matrix.tsv ]]
 then
     python3 "$SCRIPT_DIR/build_tree.py" snp_distance_matrix.tsv snp_tree.nwk || echo "AVISO: árbol omitido" >&2
 fi
+{
+    printf 'parameter\tvalue\n'
+    printf 'species\t%s\n' "${SPECIES_UNIQ[*]}"
+    printf 'min_depth\t%s\n' "$MIN_DEPTH"
+    printf 'min_mapq\t%s\n' "$MIN_MAPQ"
+    printf 'min_af\t%s\n' "$MIN_AF"
+    printf 'min_bq\t%s\n' "$MIN_BQ"
+    printf 'homopolymer_len\t%s\n' "$HOMOPOLYMER_LEN"
+    printf 'ambiguous_min_af\t%s\n' "$AMBIGUOUS_MIN_AF"
+    printf 'mask_methylation_motifs\t%s\n' "$MASK_METHYLATION_MOTIFS"
+    printf 'methylation_motif_mask\t%s\n' "${MOTIF_REPORT:-NA}"
+    printf 'reads_used\t%s\n' "$PHASE2_READS"
+    printf 'enable_gatk\t%s\n' "$ENABLE_GATK"
+    printf 'enable_clair3\t%s\n' "$ENABLE_CLAIR3"
+    printf 'clair3_model\t%s\n' "${CLAIR3_MODEL_PATH:-$CLAIR3_MODEL}"
+} > phase2_parameters.tsv
 python3 "$SCRIPT_DIR/pipeline_summary.py" . pipeline_summary.json
 python3 "$SCRIPT_DIR/render_report.py" pipeline_summary.json report_v3.html
 
@@ -639,4 +846,4 @@ python3 "$SCRIPT_DIR/render_report.py" pipeline_summary.json report_v3.html
 TOTAL_ELAPSED=$(( $(date +%s) - PIPELINE_START ))
 log "FIN | tiempo total $(fmt_elapsed "$TOTAL_ELAPSED")"
 column -t all_references_comparison.tsv || cat all_references_comparison.tsv
-echo "Nota: las ramas de metilación son análisis HIPOTÉTICOS por motivo; FASTQ no demuestra metilación. Clair3 usa el mismo BAM/referencia/callable/máscaras que BCFtools. No se aplica un umbral universal de clon/no clon."
+echo "Nota: las ramas de metilación son análisis HIPOTÉTICOS por motivo; FASTQ no demuestra metilación. Clair3 usa el mismo BAM/referencia/callable/máscaras que BCFtools. No se aplica un umbral universal de clon/no clon. Tabla comparada A/B/C/D: ref_*/distancias_comparadas.tsv; parámetros usados: phase2_parameters.tsv."

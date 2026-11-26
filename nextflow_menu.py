@@ -116,8 +116,37 @@ def ask_ont() -> str:
     return 'modern' if n == 1 else 'legacy'
 
 
-def ask_phase2_options() -> tuple[str, bool, str] | None:
-    """Referencia y GATK de la Fase 2. Devuelve None si hay un error."""
+def clair3_models_dir() -> Path:
+    """Carpeta de modelos de Clair3 (CLAIR3_ENV_PREFIX o el entorno conda habitual)."""
+    prefix = os.environ.get('CLAIR3_ENV_PREFIX') or str(Path.home() / 'miniforge3' / 'envs' / 'clair3_env')
+    return Path(prefix) / 'bin' / 'models'
+
+
+def ask_clair3() -> tuple[bool, str] | None:
+    """Rama Clair3 opcional. Devuelve (activar, modelo) o None si hay un error."""
+    if not ask_yes_no('¿Añadir rama Clair3 (llamador de variantes, validación ONT)?', default_yes=False):
+        return False, 'auto'
+    models_dir = clair3_models_dir()
+    installed = sorted(p.name for p in models_dir.iterdir() if p.is_dir()) if models_dir.is_dir() else []
+    options = ['Automático (se deduce del nombre o cabecera de las lecturas; si no se puede, se omite Clair3)']
+    options += installed
+    options += ['Escribir la ruta de un modelo']
+    n = ask_choice('Modelo de Clair3 (debe corresponder a la química y al basecalling de tus lecturas):',
+                   options, default=1)
+    if n == 1:
+        return True, 'auto'
+    if n == len(options):
+        raw = ask_text('Ruta al directorio del modelo: ', '', timed=False)
+        model = Path(raw).expanduser() if raw else None
+        if not model or not model.is_dir():
+            print('ERROR: no existe el directorio de modelo indicado. Cancelado.')
+            return None
+        return True, str(model.resolve())
+    return True, str((models_dir / installed[n - 2]).resolve())
+
+
+def ask_phase2_options() -> tuple[str, bool, str, bool, str] | None:
+    """Referencia, GATK y Clair3 de la Fase 2. Devuelve None si hay un error."""
     print('\nReferencia fija (opcional). Escribe una de estas opciones:')
     print('  - Accesión de NCBI, p. ej. GCF_000008865.2')
     print('  - Ruta a un archivo FASTA local, p. ej. /ruta/CP143800.fasta')
@@ -145,20 +174,26 @@ def ask_phase2_options() -> tuple[str, bool, str] | None:
         if not gatk_jar or not Path(gatk_jar).is_file():
             print('ERROR: no existe el JAR de GATK indicado. Cancelado.')
             return None
-    return reference, gatk, gatk_jar
+    clair3 = ask_clair3()
+    if clair3 is None:
+        return None
+    return reference, gatk, gatk_jar, clair3[0], clair3[1]
 
 
-def get_phase2_params(saved: dict) -> tuple[str, bool, str] | None:
+def get_phase2_params(saved: dict) -> tuple[str, bool, str, bool, str] | None:
     """Reutiliza los parámetros de Fase 2 guardados en el estudio, o los pregunta."""
     p = saved.get('phase2_params')
     if isinstance(p, dict):
         ref0 = str(p.get('fixed_reference') or '')
         gatk0 = bool(p.get('gatk', False))
         jar0 = str(p.get('gatk_jar') or '')
+        c30 = bool(p.get('clair3', False))
+        c3m0 = str(p.get('clair3_model') or 'auto')
         print(f"\nParámetros de Fase 2 del estudio: referencia = {ref0 or 'automática'} | "
-              f"GATK = {'sí' if gatk0 else 'no'}")
+              f"GATK = {'sí' if gatk0 else 'no'} | "
+              f"Clair3 = {('sí (modelo: ' + c3m0 + ')') if c30 else 'no'}")
         if ask_yes_no('¿Usar los mismos parámetros?', default_yes=True):
-            return ref0, gatk0, jar0
+            return ref0, gatk0, jar0, c30, c3m0
     return ask_phase2_options()
 
 
@@ -167,7 +202,8 @@ def get_phase2_params(saved: dict) -> tuple[str, bool, str] | None:
 # ---------------------------------------------------------------------------
 
 def build_cmd(sheet: Path, outdir: Path, ont: str, run_snp: bool, reference: str,
-              gatk: bool, gatk_jar: str, resume: str | None = None) -> list[str]:
+              gatk: bool, gatk_jar: str, clair3: bool = False, clair3_model: str = 'auto',
+              resume: str | None = None) -> list[str]:
     """Construye el comando de Nextflow.
 
     Los flags opcionales solo se añaden si tienen valor: un flag sin valor
@@ -175,7 +211,8 @@ def build_cmd(sheet: Path, outdir: Path, ont: str, run_snp: bool, reference: str
     """
     cmd = ['nextflow', 'run', 'main.nf', '-profile', PROFILE, '--samplesheet', str(sheet),
            '--outdir', str(outdir), '--ont_generation', ont,
-           '--run_phase2', str(run_snp).lower(), '--enable_gatk', str(gatk).lower()]
+           '--run_phase2', str(run_snp).lower(), '--enable_gatk', str(gatk).lower(),
+           '--enable_clair3', str(clair3).lower()]
     if reference:
         ref_file = Path(reference).expanduser()
         if ref_file.is_file():
@@ -186,6 +223,8 @@ def build_cmd(sheet: Path, outdir: Path, ont: str, run_snp: bool, reference: str
             cmd += ['--fixed_reference', reference]
     if gatk_jar:
         cmd += ['--gatk_jar', gatk_jar]
+    if clair3 and clair3_model and clair3_model != 'auto':
+        cmd += ['--clair3_model', clair3_model]
     if resume:
         cmd += ['-resume', resume]
     return cmd
@@ -520,19 +559,20 @@ def run_pipeline() -> None:
     run_snp = len(rows) >= 2 and len({r[1] for r in rows}) == 1
     if run_snp:
         run_snp = ask_yes_no('¿Ejecutar también Fase 2 SNP?', default_yes=True)
-    reference, gatk, gatk_jar = '', False, ''
+    reference, gatk, gatk_jar, clair3, clair3_model = '', False, '', False, 'auto'
     if run_snp:
         opts = ask_phase2_options()
         if opts is None:
             return
-        reference, gatk, gatk_jar = opts
+        reference, gatk, gatk_jar, clair3, clair3_model = opts
     stamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
     study_name = ask_study_name(stamp, len(rows))
     print('\n--- RESUMEN ---')
     print(f'Estudio: {study_name}')
     print(f'Muestras: {len(rows)} | ONT: {ont} | Fase 2: {"sí" if run_snp else "no"}')
     if run_snp:
-        print(f'Referencia: {reference or "automática"} | GATK: {"sí" if gatk else "no"}')
+        print(f'Referencia: {reference or "automática"} | GATK: {"sí" if gatk else "no"} | '
+              f'Clair3: {("sí (" + clair3_model + ")") if clair3 else "no"}')
     if not ask_yes_no('¿Lanzar ahora?' + _auto_note(), default_yes=True):
         print('Cancelado.')
         return
@@ -556,8 +596,10 @@ def run_pipeline() -> None:
                    n_samples=len(rows), created=stamp)
     if run_snp:
         write_run_info(run_dir, phase2_params={'fixed_reference': reference,
-                                               'gatk': gatk, 'gatk_jar': gatk_jar})
-    cmd = build_cmd(sheet, run_dir / 'outputs', ont, run_snp, reference, gatk, gatk_jar)
+                                               'gatk': gatk, 'gatk_jar': gatk_jar,
+                                               'clair3': clair3, 'clair3_model': clair3_model})
+    cmd = build_cmd(sheet, run_dir / 'outputs', ont, run_snp, reference, gatk, gatk_jar,
+                    clair3, clair3_model)
     print(f'\nIniciando Nextflow. Resultados: {run_dir}\n')
     returncode = launch_nextflow(cmd, run_dir)
     generate_reports(run_dir, {row[0] for row in rows}, run_snp, returncode)
@@ -638,13 +680,14 @@ def add_samples() -> None:
     params = get_phase2_params(saved)
     if params is None:
         return
-    reference, gatk, gatk_jar = params
+    reference, gatk, gatk_jar, clair3, clair3_model = params
     all_ids = set(ids) | {r[0] for r in new_rows}
 
     print('\n--- RESUMEN ---')
     print(f'Estudio: {run_dir.name} | Especie: {study_species} | ONT: {ont}')
     print(f'Muestras actuales: {len(ids)} | Nuevas: {", ".join(r[0] for r in new_rows)}')
-    print(f'Referencia: {reference or "automática"} | GATK: {"sí" if gatk else "no"}')
+    print(f'Referencia: {reference or "automática"} | GATK: {"sí" if gatk else "no"} | '
+          f'Clair3: {("sí (" + clair3_model + ")") if clair3 else "no"}')
     print('Fase 1: solo las nuevas (las demás se reutilizan). Fase 2: cohorte completa.')
     if not ask_yes_no('¿Añadir y relanzar?' + _auto_note(), default_yes=True):
         print('Cancelado. No se ha modificado nada.')
@@ -659,10 +702,11 @@ def add_samples() -> None:
     added = list(saved.get('added_samples', [])) + [{'stamp': stamp, 'samples': [r[0] for r in new_rows]}]
     write_run_info(run_dir, session=session, ont_generation=ont, n_samples=len(all_ids),
                    added_samples=added,
-                   phase2_params={'fixed_reference': reference, 'gatk': gatk, 'gatk_jar': gatk_jar})
+                   phase2_params={'fixed_reference': reference, 'gatk': gatk, 'gatk_jar': gatk_jar,
+                                  'clair3': clair3, 'clair3_model': clair3_model})
     print(f'\nSamplesheet ampliado (copia anterior: samplesheet.prev_{stamp}.tsv).')
     cmd = build_cmd(run_dir / 'samplesheet.tsv', run_dir / 'outputs', ont, True,
-                    reference, gatk, gatk_jar, resume=session)
+                    reference, gatk, gatk_jar, clair3, clair3_model, resume=session)
     print(f'Reanudando. Resultados: {run_dir}\n')
     returncode = launch_nextflow(cmd, run_dir)
     generate_reports(run_dir, all_ids, True, returncode)
@@ -693,7 +737,7 @@ def relaunch_phase2() -> None:
     params = get_phase2_params(read_run_info(run_dir))
     if params is None:
         return
-    reference, gatk, gatk_jar = params
+    reference, gatk, gatk_jar, clair3, clair3_model = params
     if not ask_yes_no('¿Relanzar la Fase 2 reutilizando la Fase 1?' + _auto_note(),
                       default_yes=True):
         print('Cancelado.')
@@ -701,9 +745,10 @@ def relaunch_phase2() -> None:
     if not nextflow_available():
         return
     write_run_info(run_dir, session=session, ont_generation=ont,
-                   phase2_params={'fixed_reference': reference, 'gatk': gatk, 'gatk_jar': gatk_jar})
+                   phase2_params={'fixed_reference': reference, 'gatk': gatk, 'gatk_jar': gatk_jar,
+                                  'clair3': clair3, 'clair3_model': clair3_model})
     cmd = build_cmd(run_dir / 'samplesheet.tsv', run_dir / 'outputs', ont, True,
-                    reference, gatk, gatk_jar, resume=session)
+                    reference, gatk, gatk_jar, clair3, clair3_model, resume=session)
     print(f'\nReanudando. Resultados: {run_dir}\n')
     returncode = launch_nextflow(cmd, run_dir)
     generate_reports(run_dir, ids, True, returncode)

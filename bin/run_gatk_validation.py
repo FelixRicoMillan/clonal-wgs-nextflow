@@ -72,9 +72,10 @@ def main():
              '-m', 'overwrite_all', '-o', rg_bam, a.bam])
         run(['samtools', 'index', rg_bam])
         raw = tmp / 'variants.vcf'
-        run([java, '-jar', a.jar, '-T', 'UnifiedGenotyper', '-R', a.reference,
-             '-I', rg_bam, '-glm', 'SNP', '-ploidy', '1', '-stand_call_conf', '30.0',
-             '-o', raw])
+        ug = [java, '-jar', a.jar, '-T', 'UnifiedGenotyper', '-R', a.reference,
+              '-I', rg_bam, '-glm', 'SNP', '-allowPotentiallyMisencodedQuals', '-ploidy', '1', '-stand_call_conf', '30.0',
+              '-o', raw]
+        run(ug)
         run(['bcftools', 'view', '-Oz', '-o', a.output, raw])
         run(['bcftools', 'index', '-t', a.output])
 

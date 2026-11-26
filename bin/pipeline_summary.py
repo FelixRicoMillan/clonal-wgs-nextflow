@@ -200,6 +200,15 @@ for sdir in sample_dirs:
         rec[key]=hits[0] if hits else ''
     out['technical_trace'].append(rec)
 
+# Tabla comparada A/B/C/D y parámetros de la fase 2 (solo si existen; no altera nada más).
+out['distancias_comparadas']=[]
+for rdir in ref_dirs:
+    fn=os.path.join(rdir,'distancias_comparadas.tsv')
+    if os.path.isfile(fn):
+        out['distancias_comparadas']+=[{'reference':os.path.basename(rdir).removeprefix('ref_'),**r} for r in read_tsv(fn)]
+pp=os.path.join(core_base if a.nextflow_run else a.run_dir,'phase2_parameters.tsv')
+out['phase2_parameters']=read_tsv(pp) if os.path.isfile(pp) else []
+
 tree=os.path.join(core_base if a.nextflow_run else a.run_dir,'snp_tree.nwk')
 if os.path.exists(tree): out['tree']=open(tree,encoding='utf-8').read().strip()
 

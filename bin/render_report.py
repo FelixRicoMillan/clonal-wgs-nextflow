@@ -22,6 +22,41 @@ summary_path=Path(a.summary_json).resolve()
 root=summary_path.parent
 d=json.loads(summary_path.read_text(encoding='utf-8'))
 
+# ---------------------------------------------------------------------------
+# Umbrales de visualización (solo presentación: no cambian qué detectan las
+# herramientas). Se leen de config/analysis.yaml -> report_thresholds; si el
+# archivo, PyYAML o la sección faltan, se usan estos valores de respaldo.
+# Los hits que no cumplen el criterio NO se descartan: se pliegan en el HTML.
+# ---------------------------------------------------------------------------
+DEFAULT_THRESHOLDS = {
+    'virulence_vfdb': {'visible': {'min_identity': 90, 'min_coverage': 90}},
+    'amr': {'visible': {'min_identity': 90, 'min_coverage': 90}, 'flag_frameshift': True},
+    'plasmids': {'visible': {'min_identity': 95, 'min_coverage': 90},
+                 'possible': {'min_identity': 80, 'min_coverage': 60}},
+}
+
+def load_thresholds():
+    cfg = json.loads(json.dumps(DEFAULT_THRESHOLDS))
+    path = Path(__file__).resolve().parent.parent / 'config' / 'analysis.yaml'
+    if not path.is_file():
+        return cfg
+    try:
+        import yaml
+        user = (yaml.safe_load(path.read_text(encoding='utf-8')) or {}).get('report_thresholds') or {}
+    except Exception:
+        return cfg
+    if isinstance(user, dict):
+        for section, values in user.items():
+            if section in cfg and isinstance(values, dict):
+                for key, val_ in values.items():
+                    if isinstance(val_, dict) and isinstance(cfg[section].get(key), dict):
+                        cfg[section][key].update(val_)
+                    else:
+                        cfg[section][key] = val_
+    return cfg
+
+THR = load_thresholds()
+
 # Nombre visible del estudio, cuando figure expresamente en study.yaml.
 # En validaciones sin nombre clínico, usar el identificador del directorio.
 def study_name():
@@ -164,7 +199,8 @@ def gene_rows(raw, kind):
         ident=r.get('%IDENTITY') or r.get('% Identity to reference') or '—'
         cov=r.get('%COVERAGE') or r.get('% Coverage of reference') or '—'
         prod=r.get('PRODUCT') or r.get('Element name') or r.get('Class') or '—'
-        out.append({'gene':gene,'identity':ident,'coverage':cov,'product':prod})
+        out.append({'gene':gene,'identity':ident,'coverage':cov,'product':prod,
+                    'method':r.get('Method') or '', 'subtype':r.get('Subtype') or ''})
     return out
 
 def unique_genes(rows):
@@ -211,6 +247,21 @@ for pair_dir in pair_dirs:
 
 if not four:
     four = d.get('four_branch') or []
+
+# Tabla comparada A/B/C/D y parámetros de la fase 2: del resumen JSON o, si faltan, de los archivos.
+dist_cmp = list(d.get('distancias_comparadas') or [])
+if not dist_cmp:
+    for pair_dir in pair_dirs:
+        f = pair_dir.parent / 'distancias_comparadas.tsv'
+        if f.is_file():
+            dist_cmp.extend(read_tsv(f))
+phase2_params = list(d.get('phase2_parameters') or [])
+if not phase2_params:
+    for base in (study_root / "outputs" / "phase2" / "core_snp", study_root / "comparisons" / "core_snp"):
+        f = base / 'phase2_parameters.tsv'
+        if f.is_file():
+            phase2_params = read_tsv(f)
+            break
 
 # Summary cards
 cards=[card('Aislados',len(samples)),card('Especie(s)',', '.join(species) if species else 'No disponible')]
@@ -266,12 +317,19 @@ char_html=table(char_rows,char_columns,
                  'spa':'spa (S. aureus)', 'typing_result':typing_label})
 
 # AMR, virulence, plasmids per sample
+# Criterio de visibilidad (configurable en config/analysis.yaml). Los hits que no
+# lo cumplen se pliegan en un <details>, nunca se eliminan del HTML.
+
+def _num(x):
+    try:
+        return float(str(x).strip().rstrip('%'))
+    except (TypeError, ValueError):
+        return None
 
 def vfdb_confidence(identity, coverage):
     """Confianza orientativa de un hit de VFDB (no filtra: solo clasifica)."""
-    try:
-        i=float(str(identity).strip().rstrip('%')); c=float(str(coverage).strip().rstrip('%'))
-    except ValueError:
+    i=_num(identity); c=_num(coverage)
+    if i is None or c is None:
         return ('—', 9)
     if i < 90: return ('Homólogo', 3)
     if i >= 95 and c >= 90: return ('Alta', 0)
@@ -282,17 +340,69 @@ def rank_vfdb(rows):
     for r in rows:
         r['confidence'], r['_rank'] = vfdb_confidence(r['identity'], r['coverage'])
     def ident(r):
-        try: return float(str(r['identity']).strip().rstrip('%'))
-        except ValueError: return 0.0
+        return _num(r['identity']) or 0.0
     return sorted(rows, key=lambda r: (r['_rank'], -ident(r)))
 
-VFDB_NOTE=('<p class="muted">Criterio orientativo de confianza: <strong>Alta</strong> = identidad ≥95 % y cobertura ≥90 %; '
-           '<strong>Probable</strong> = identidad ≥90 % y cobertura ≥60 %; <strong>Parcial</strong> = identidad ≥90 % con cobertura '
-           '&lt;60 % (puede deberse a un ensamblaje fragmentado en ONT); <strong>Homólogo</strong> = identidad &lt;90 %. '
-           'La presencia de un gen no implica expresión ni patotipo.</p>')
+_DISRUPTIVE_RE = re.compile(r'\d+[A-Za-z*]*fs(?:Ter\d*)?|fsTer|_[A-Z]\d+\*')
+
+def is_disruptive(row):
+    """Mutación disruptiva (frameshift/truncamiento) según AMRFinderPlus."""
+    if 'DISRUPT' in str(row.get('subtype','')).upper():
+        return True
+    return bool(_DISRUPTIVE_RE.search(str(row.get('gene',''))))
+
+def classify_hit(row, kind):
+    """(nivel, motivo). nivel: 'visible' | 'folded' | 'below' (solo plásmidos)."""
+    i=_num(row.get('identity')); c=_num(row.get('coverage'))
+    if i is None or c is None:
+        return ('visible', '')      # sin datos numéricos: no se oculta nada que no se pueda evaluar
+    if kind=='vfdb':
+        t=THR['virulence_vfdb']['visible']
+        if i>=t['min_identity'] and c>=t['min_coverage']:
+            return ('visible','')
+        return ('folded', f"identidad {i:g} % / cobertura {c:g} % ({row.get('confidence','—')})")
+    if kind=='amr':
+        t=THR['amr']['visible']
+        if THR['amr'].get('flag_frameshift', True) and is_disruptive(row):
+            return ('folded','mutación disruptiva (frameshift/truncamiento): confirmar con lecturas; posible efecto del ensamblado sin pulir')
+        if i>=t['min_identity'] and c>=t['min_coverage']:
+            return ('visible','')
+        return ('folded', f'identidad {i:g} % / cobertura {c:g} % por debajo del criterio')
+    if kind=='plasmid':
+        t=THR['plasmids']['visible']; p=THR['plasmids']['possible']
+        if i>=t['min_identity'] and c>=t['min_coverage']:
+            return ('visible','')
+        if i>=p['min_identity'] and c>=p['min_coverage']:
+            return ('folded', f'réplicon posible: identidad {i:g} % / cobertura {c:g} %')
+        return ('below', f'identidad {i:g} % / cobertura {c:g} %')
+    return ('visible','')
+
+def _criterion_note(kind):
+    if kind=='vfdb':
+        t=THR['virulence_vfdb']['visible']
+        return (f'Visibles: identidad ≥{t["min_identity"]:g} % y cobertura ≥{t["min_coverage"]:g} %. '
+                'El resto (cobertura baja, parciales u homólogos de otras especies) está plegado. '
+                'Confianza orientativa: <strong>Alta</strong> = identidad ≥95 % y cobertura ≥90 %; '
+                '<strong>Probable</strong> = identidad ≥90 % y cobertura ≥60 %; <strong>Parcial</strong> = identidad ≥90 % con cobertura '
+                '&lt;60 % (puede deberse a un ensamblaje fragmentado en ONT); <strong>Homólogo</strong> = identidad &lt;90 %. '
+                'La presencia de un gen no implica expresión ni patotipo.')
+    if kind=='amr':
+        t=THR['amr']['visible']
+        extra=(' Las mutaciones disruptivas (frameshift/truncamiento, subtipo POINT_DISRUPT) se pliegan aparte: '
+               'con ensamblados ONT sin pulir pueden ser error de ensamblado y deben confirmarse con las lecturas.'
+               if THR['amr'].get('flag_frameshift', True) else '')
+        return (f'Visibles: identidad ≥{t["min_identity"]:g} % y cobertura ≥{t["min_coverage"]:g} %.{extra}')
+    if kind=='plasmid':
+        t=THR['plasmids']['visible']; p=THR['plasmids']['possible']
+        return (f'Visibles: identidad ≥{t["min_identity"]:g} % y cobertura ≥{t["min_coverage"]:g} %. '
+                f'Plegados como «réplicon posible»: identidad ≥{p["min_identity"]:g} % y cobertura ≥{p["min_coverage"]:g} %. '
+                'Por debajo de eso solo constan en la salida técnica.')
+    return ''
 
 def module_blocks(status_key,result_key,title,kind,limit=30):
     blocks=[]; any_module=False
+    base_cols=['gene','identity','coverage','product']
+    labels={'gene':'Gen / elemento','identity':'Identidad (%)','coverage':'Cobertura (%)','product':'Producto / descripción','confidence':'Confianza','reason':'Motivo'}
     for r in chars:
         if status_key not in r: continue
         any_module=True; st=val(r.get(status_key),'—'); rows=unique_genes(gene_rows(r.get(result_key,''),kind))
@@ -302,26 +412,70 @@ def module_blocks(status_key,result_key,title,kind,limit=30):
         elif st!='OK': content='<p class="muted">El módulo no produjo un resultado utilizable.</p>'
         elif not rows: content='<p><strong>Sin detecciones reportables</strong> en la salida resumida.</p>'
         else:
-            shown=rows[:limit]
-            cols=['gene','identity','coverage','product']+(['confidence'] if kind=='vfdb' else [])
-            content=table(shown,cols,{'gene':'Gen / elemento','identity':'Identidad (%)','coverage':'Cobertura (%)','product':'Producto / descripción','confidence':'Confianza'})
+            visible=[]; folded=[]; below=[]
+            for x in rows:
+                level, reason = classify_hit(x, kind)
+                x['reason']=reason
+                (visible if level=='visible' else folded if level=='folded' else below).append(x)
+            cols=base_cols+(['confidence'] if kind=='vfdb' else [])
+            if visible:
+                shown=visible[:limit]
+                content=table(shown,cols,labels)
+                if len(visible)>limit:
+                    content+=f'<p class="muted">Se muestran {limit} de {len(visible)} detecciones visibles; el detalle completo permanece en la salida técnica.</p>'
+            else:
+                content='<p><strong>Sin detecciones que cumplan el criterio de visibilidad.</strong></p>'
             if kind=='vfdb':
                 counts={}
                 for x in rows: counts[x['confidence']]=counts.get(x['confidence'],0)+1
                 resumen=' · '.join(f'{k}: {counts[k]}' for k in ('Alta','Probable','Parcial','Homólogo','—') if k in counts)
-                content+=f'<p class="muted">Confianza de las detecciones — {E(resumen)}. Ordenadas de mayor a menor confianza.</p>'
-            if len(rows)>limit: content+=f'<p class="muted">Se muestran {limit} de {len(rows)} detecciones; el detalle completo permanece en la salida técnica.</p>'
+                content+=f'<p class="muted">Confianza de las detecciones (todas) — {E(resumen)}. Ordenadas de mayor a menor confianza.</p>'
+            if folded:
+                content+=(f'<p class="muted">{len(folded)} detección(es) plegada(s) por no cumplir el criterio '
+                          '(visibles en el informe HTML, desplegando el bloque).</p>')
+                content+=(f'<details><summary>Detecciones de menor confianza o a revisar ({len(folded)})</summary>'
+                          +table(folded,cols+['reason'],labels)+'</details>')
+            if below:
+                content+=f'<p class="muted">{len(below)} detección(es) por debajo del mínimo de «posible»; constan solo en la salida técnica.</p>'
         blocks.append('<div class="module">'+head+content+'</div>')
     return ''.join(blocks) if any_module else '<p class="muted">Módulo no disponible en este análisis.</p>'
 
-amr_html=module_blocks('amrfinderplus_status','amrfinderplus_result','AMR','amr')
-vir_html=module_blocks('abricate_vfdb_status','abricate_vfdb_result','VFDB','vfdb')
-if 'class="module"' in vir_html: vir_html+=VFDB_NOTE
-plas_html=module_blocks('abricate_plasmidfinder_status','abricate_plasmidfinder_result','PlasmidFinder','plasmid')
+def _with_note(html_block, kind):
+    if 'class="module"' not in html_block: return html_block
+    return html_block+'<p class="muted">'+_criterion_note(kind)+'</p>'
+
+amr_html=_with_note(module_blocks('amrfinderplus_status','amrfinderplus_result','AMR','amr'),'amr')
+vir_html=_with_note(module_blocks('abricate_vfdb_status','abricate_vfdb_result','VFDB','vfdb'),'vfdb')
+plas_html=_with_note(module_blocks('abricate_plasmidfinder_status','abricate_plasmidfinder_result','PlasmidFinder','plasmid'),'plasmid')
 
 # SNP table
 SNP_LABEL={'sample_a':'Aislado A','sample_b':'Aislado B','species':'Especie','reference':'Referencia','callable_shared_bp':'Callable compartido (bp)','snp_distance':'Distancia SNP','snp_per_mbp':'SNP/Mb','min_dp':'DP mín.','min_af':'AF mín.'}
 snp_html=table(pairs,list(SNP_LABEL),SNP_LABEL)
+
+# Distancias comparadas A/B/C/D y parámetros usados (solo presentación de resultados ya calculados).
+_pp={r.get('parameter'):r.get('value','') for r in phase2_params}
+cmp_html=''
+if _pp.get('mask_methylation_motifs')=='true':
+    cmp_html+='<p class="muted">La distancia principal de la tabla anterior (BCFtools) excluye, además de homopolímeros, repeticiones y profagos, los sitios con motivos de metilación de la especie.</p>'
+elif _pp.get('mask_methylation_motifs')=='false':
+    cmp_html+='<p class="muted">La distancia principal de la tabla anterior (BCFtools) NO excluye los motivos de metilación (máscara desactivada).</p>'
+if 'motivos=ninguno' in _pp.get('methylation_motif_mask',''):
+    cmp_html+='<div class="notice">Esta especie no tiene motivos de metilación definidos en el pipeline: la distancia B es igual a la A.</div>'
+if dist_cmp:
+    CMP_LABEL={'par':'Pareja','A_bcftools_cruda':'A cruda (BCFtools)','B_bcftools_con_mascara':'B con máscara (BCFtools)',
+               'C_bcftools_sin_ambiguos':'C sin ambiguos (BCFtools)','D_consenso_2_llamadores':'D consenso BCFtools+GATK',
+               'A_gatk_cruda':'A cruda (GATK)','B_gatk_con_mascara':'B con máscara (GATK)','C_gatk_sin_ambiguos':'C sin ambiguos (GATK)',
+               'sitios_quitados_por_mascara':'Sitios quitados por la máscara de motivos','sitios_ambiguos_ignorados':'Sitios ambiguos ignorados'}
+    cmp_html+=('<h3>Distancias SNP comparadas (A / B / C / D)</h3>'
+        '<div class="notice"><strong>A</strong> = distancia cruda (con máscaras de homopolímeros, repeticiones y profagos, sin motivos de metilación). '
+        '<strong>B</strong> = A excluyendo además los sitios con motivos de metilación de la especie (E. coli: Dam GATC y Dcm CC[AT]GG). '
+        '<strong>C</strong> = B ignorando las posiciones donde la otra muestra lleva la misma variante por debajo del umbral de AF (no se cuentan como referencia). '
+        '<strong>D</strong> = consenso: C exigiendo que BCFtools y GATK coincidan (solo si GATK está activado). '
+        'Las máscaras de motivos no demuestran metilación: excluyen todos los sitios con el motivo, estén metilados o no. '
+        'C y D son análisis de sensibilidad y no sustituyen a la distancia principal.</div>'
+        +table(dist_cmp,list(CMP_LABEL),CMP_LABEL))
+# Los parámetros de la Fase 2 se muestran al final del informe (después de la trazabilidad).
+params_html = table(phase2_params,['parameter','value'],{'parameter':'Parámetro','value':'Valor'}) if phase2_params else ''
 
 # Four branches if available
 if four:
@@ -524,7 +678,7 @@ css=r'''
 *{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#f3f7fa;color:var(--ink);font-family:Inter,Arial,sans-serif;line-height:1.42}
 header{background:linear-gradient(120deg,#064e7a,#0877a8);color:white;padding:30px max(24px,calc((100vw - 1240px)/2));}header h1{margin:0 0 5px;font-size:30px}header p{margin:0;opacity:.9}
 main{max-width:1240px;margin:24px auto 60px;padding:0 20px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;margin:18px 0 26px}.card,.section,.module{background:white;border:1px solid var(--line);border-radius:12px}.card{padding:15px}.card-title{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#60778b}.card-value{font-size:22px;font-weight:700;color:#075985;margin-top:3px;overflow-wrap:anywhere}.card-sub{font-size:12px;color:#6c7f8f;margin-top:3px}
-.section{padding:20px;margin:16px 0}.section h2{margin:0 0 14px;color:var(--blue);font-size:21px}.section h3{font-size:16px;margin:0}.section-note{margin:-5px 0 15px;color:#647789;font-size:13px}.tablewrap{width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:8px}table{border-collapse:collapse;width:100%;min-width:650px}th,td{padding:8px 10px;border-bottom:1px solid var(--line);font-size:13px;text-align:left;vertical-align:top}th{background:#eaf5fb;color:#143e5b;white-space:nowrap}td{max-width:420px;overflow-wrap:anywhere}tr:last-child td{border-bottom:0}.module{padding:14px;margin:10px 0;background:#fbfdfe}.module-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#fff1d6;color:var(--warn)}.badge.ok{background:#ddf7ec;color:var(--ok)}.badge.na{background:#eef2f5;color:#657684}.muted{color:#687c8d}.notice{background:#fff7e8;border-left:4px solid #e59b19;padding:10px 13px;border-radius:5px}.tree{overflow-x:auto}.tree svg{width:100%;min-width:700px;max-height:420px}.tree-line{stroke:#2777a7;stroke-width:2}.tree-dot{fill:#075985}.tree-label{font:14px Arial;fill:#17324d}details{margin:10px 0;border:1px solid var(--line);border-radius:8px;padding:10px;background:#fbfdfe}summary{cursor:pointer;font-weight:700;color:#075985}pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font-size:11px;background:#f4f7f9;padding:10px;border-radius:6px;max-width:100%}.rawgrid{display:grid;gap:8px}.rawitem{min-width:0}code{overflow-wrap:anywhere}
+.section{padding:20px;margin:16px 0}.section h2{margin:0 0 14px;color:var(--blue);font-size:21px}.section h3{font-size:16px;margin:0}.section-note{margin:-5px 0 15px;color:#647789;font-size:13px}.tablewrap{width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:8px}table{border-collapse:collapse;width:100%;min-width:650px}th,td{padding:8px 10px;border-bottom:1px solid var(--line);font-size:13px;text-align:left;vertical-align:top}th{background:#eaf5fb;color:#143e5b;white-space:nowrap}td{max-width:420px;overflow-wrap:break-word}tr:last-child td{border-bottom:0}.module{padding:14px;margin:10px 0;background:#fbfdfe}.module-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#fff1d6;color:var(--warn)}.badge.ok{background:#ddf7ec;color:var(--ok)}.badge.na{background:#eef2f5;color:#657684}.muted{color:#687c8d}.notice{background:#fff7e8;border-left:4px solid #e59b19;padding:10px 13px;border-radius:5px}.tree{overflow-x:auto}.tree svg{width:100%;min-width:700px;max-height:420px}.tree-line{stroke:#2777a7;stroke-width:2}.tree-dot{fill:#075985}.tree-label{font:14px Arial;fill:#17324d}details{margin:10px 0;border:1px solid var(--line);border-radius:8px;padding:10px;background:#fbfdfe}summary{cursor:pointer;font-weight:700;color:#075985}pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font-size:11px;background:#f4f7f9;padding:10px;border-radius:6px;max-width:100%}.rawgrid{display:grid;gap:8px}.rawitem{min-width:0}code{overflow-wrap:anywhere}
 @media(max-width:700px){header h1{font-size:24px}main{padding:0 10px}.section{padding:14px}.cards{grid-template-columns:1fr 1fr}}
 @media print{body{background:white}header{background:white;color:#17324d;padding:10px 0}main{max-width:none;margin:0}.section,.card,.module{break-inside:avoid;box-shadow:none}.tablewrap{overflow:visible}details{display:block}summary{display:none}}
 '''
@@ -545,13 +699,16 @@ if mode in {'phase1','final'}:
     body.append('<section class="section"><h2>3. Caracterización del aislado</h2>'+char_html+'<h3>Resistencia antimicrobiana</h3>'+amr_html+'<h3>Factores de virulencia</h3>'+vir_html+'<h3>Plásmidos</h3>'+plas_html+'</section>')
 if mode in {'phase2','final'}:
     n=1 if mode == 'phase2' else 4
-    body.append(f'<section class="section {"pdf-landscape" if mode == "final" else ""}"><h2>{n}. Comparación genómica y distancia SNP</h2>'+snp_html+'</section>')
+    body.append(f'<section class="section {"pdf-landscape" if mode == "final" else ""}"><h2>{n}. Comparación genómica y distancia SNP</h2>'+snp_html+cmp_html+'</section>')
     body.append(f'<section class="section {"pdf-landscape" if mode == "final" else ""}"><h2>{n+1}. Comparación de ramas ({branches_label})</h2><div class="notice">Las ramas basadas en motivos de metilación son análisis de sensibilidad. Con FASTQ sin señal cruda no se demuestra metilación.</div>'+four_html+gatk_html+'</section>')
     body.append(f'<section class="section {"pdf-landscape" if mode == "final" else ""}"><h2>{n+2}. Artefactos ONT y metilación</h2><h3>Disponibilidad de señal</h3>'+meth_html+'<h3>Contextos potencialmente artefactuales</h3>'+art_html+'</section>')
     body.append(f'<section class="section"><h2>{n+3}. Filogenia y agrupación</h2>'+tree_html+'</section>')
 trace_n = 4 if mode == 'phase1' else (5 if mode == 'phase2' else 8)
 if a.format == 'html':
     body.append(f'<section class="section"><h2>{trace_n}. Trazabilidad técnica</h2><p class="section-note">Salidas completas conservadas para auditoría; permanecen plegadas para no interferir con la lectura del informe.</p>'+tech_html+'</section>')
+if params_html and mode in {'phase2','final'}:
+    params_n = trace_n + (1 if a.format == 'html' else 0)
+    body.append(f'<section class="section"><h2>{params_n}. Parámetros de la Fase 2</h2>'+params_html+'</section>')
 body.append('</main>')
 
 out='<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Informe WGS-ONT de clonalidad bacteriana</title><style>'+css+'</style></head><body>'+''.join(body)+'</body></html>'

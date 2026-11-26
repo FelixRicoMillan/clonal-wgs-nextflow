@@ -3,9 +3,13 @@
 
 Counts only high-confidence single-nucleotide substitutions inside the shared
 callable BED. Indels/MNPs are not SNPs. A missing VCF record inside callable
-space is interpreted as the reference allele. Variant records failing DP/AF
-or FILTER criteria are excluded (not silently converted to reference) and are
-reported in the audit table.
+space is interpreted as the reference allele. Variant records failing FILTER,
+DP or AF criteria are not counted as variants and are listed in the
+<output>.rejected.tsv audit file, but at those positions the sample is treated
+like reference (it has no accepted call). A site where one sample has an
+accepted variant and the other only a rejected record (e.g. LOW_AF) therefore
+counts as a difference. distancias_comparadas.py (distance C) reports a variant
+that ignores such sites.
 
 Usage:
   compute_snp_distance.py A A.vcf.gz B B.vcf.gz shared.bed reference.fa out.tsv \

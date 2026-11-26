@@ -1,0 +1,49 @@
+# CLONAL WGS - parámetros del menú (comprobación previa y lanzamiento protegido).
+# Se lee cada vez que se lanza o se reanuda un análisis. Puedes editarlo desde la
+# opción "Parámetros" del menú o con cualquier editor de texto.
+#
+# Estos valores NO cambian el resultado científico: solo controlan los avisos, cómo
+# se lanza Nextflow y el orden de las muestras. La única excepción es el submuestreo,
+# que solo se aplica si lo eliges para una muestra y queda registrado en run_info.json.
+
+launcher:
+  protection: tmux          # tmux | detached | none  (tmux: sobrevive a cerrar la terminal)
+  inhibit_sleep: true       # evita que el equipo se suspenda mientras corre el análisis
+  notify: true              # avisos de escritorio (notify-send) al terminar o ante problemas
+  min_free_ram_gb: 3        # aviso previo si hay menos RAM disponible
+  min_free_disk_gb: 50      # aviso previo si hay menos disco libre
+
+coverage:
+  genome_size_mb: {escherichia_coli: 5.0, klebsiella_pneumoniae: 5.5, staphylococcus_aureus: 2.8}
+  warn_x: 150               # cobertura a partir de la cual se avisa
+  critical_x: 250           # cobertura a partir de la cual el aviso es crítico
+  flagged_default: full_last   # acción por defecto: full_last | full | subsample | exclude
+  subsample_target_x: 100   # cobertura objetivo si se elige submuestrear
+  subsample_seed: 42        # semilla del submuestreo aleatorio (reproducible)
+
+duplicates: warn            # warn: avisa | allow: no avisa | block: no deja lanzar
+
+watchdog:                   # vigilancia mientras corre el análisis
+  enabled: true
+  check_every_s: 60
+  heartbeat_minutes: 10     # frecuencia del resumen en logs/progreso.log
+  task_warn_hours: 3        # avisa si una tarea lleva más horas que estas
+  min_free_ram_gb: 1        # avisa si la RAM disponible baja de este valor
+  min_free_disk_gb: 10      # avisa si el disco libre baja de este valor
+  swap_max_pct: 80          # avisa si el swap usado supera este porcentaje
+
+# Umbrales de VISUALIZACIÓN del informe (solo presentación: no cambian qué detectan
+# AMRFinderPlus, ABRicate ni PlasmidFinder). Los hits que no cumplen el criterio no se
+# descartan: aparecen plegados en el informe HTML. Valores propuestos; el criterio
+# definitivo debe fijarlo y validarlo el laboratorio.
+# Criterio actual: solo se muestran los hits con 100 % de identidad y 100 % de cobertura.
+# Para volver al criterio anterior: 90/90 en VFDB y AMR, y 95/90 en plásmidos.
+report_thresholds:
+  virulence_vfdb:
+    visible: {min_identity: 100, min_coverage: 100}
+  amr:
+    visible: {min_identity: 100, min_coverage: 100}
+    flag_frameshift: true       # mutaciones disruptivas (POINT_DISRUPT / "fs") -> plegadas y marcadas "revisar"
+  plasmids:
+    visible:  {min_identity: 100, min_coverage: 100}
+    possible: {min_identity: 80, min_coverage: 60}   # réplicon "posible": plegado
