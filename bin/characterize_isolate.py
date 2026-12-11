@@ -189,7 +189,7 @@ def add(rows, key, status, result=""):
 def characterize_spa(sample, assembly, rows, work):
     """CGE spaTyper for S. aureus; reuse an existing valid result when possible."""
     script = PROJECT_ROOT / "tools" / "spatyper" / "spatyper.py"
-    database = PROJECT_ROOT / "config" / "spatyper_db"
+    database = PROJECT_ROOT / "db" / "spatyper_db"
     required = ("spa_sequences.fna", "spa_repeats.fna", "spa_repeats.tab", "spa_types.txt")
     # Previous manual validation stored results alongside the sample directory.
     previous = work.parent / "spa_typing" / "spaType_results.tsv"
