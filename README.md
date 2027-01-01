@@ -1,4 +1,12 @@
-# clonal-wgs-nextflow
+# Bacterial WGS Characterization and Clonality Analysis
+
+**Oxford Nanopore Technologies | Nextflow DSL2 | Microbial Genomics**
+
+![Nextflow](https://img.shields.io/badge/Nextflow-DSL2-269b69)
+![Python](https://img.shields.io/badge/Python-3-3776AB)
+![Linux](https://img.shields.io/badge/Platform-Linux-555555)
+![ONT](https://img.shields.io/badge/Sequencing-Oxford%20Nanopore-007C91)
+
 
 > **🚧 Under active development**
 >
