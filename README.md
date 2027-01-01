@@ -16,6 +16,18 @@ The repository contains Nextflow modules for preprocessing/taxonomic analysis (`
 
 Input studies can be prepared interactively using `nextflow_menu.py`, which requests FASTQ files and species, creates a study-specific `samplesheet.tsv` under `results/nextflow_runs/<study>/`, and starts Nextflow with the selected execution profile.
 
+## Workflow architecture
+
+### Input, preprocessing and bacterial characterization
+
+![Preprocessing and characterization](docs/pipeline_schema_en-1.png)
+
+### Core-genome SNP analysis and reporting
+
+![Core-genome SNPs and reports](docs/pipeline_schema_en-2.png)
+
+[View the complete workflow diagram (PDF)](docs/pipeline_schema_en.pdf)
+
 ## Requirements
 
 - A Linux environment with Nextflow and the workflow's required software dependencies installed.
